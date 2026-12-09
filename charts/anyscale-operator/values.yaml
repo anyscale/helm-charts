@@ -56,11 +56,11 @@ global:
       operator:
           registry: anyscaleoperator.azurecr.io/anyscale
           image: kubernetes_manager
-          tag: ci-195eb13c2c5989999ff99032be543f86c48eaa7f
+          tag: ci-f3ce864584850af57fa040ebe22385593863bcf1
       vector:
           registry: anyscaleoperator.azurecr.io/anyscale
           image: vector_sidecar
-          tag: 0.57.0-0477b52f01d3
+          tag: 0.57.0-81dce8e325ad
 
 ################################################################
 # Networking and ingress configuration
@@ -250,14 +250,13 @@ workloads:
     #   resources:
     #     CPU: <resource-quantity> # NOTE: value in cores must be a whole number, i.e. 2 or 2000m, not 2500m
     #     memory: <resource-quantity>
-    #     GPU: <resource-quantity>
+    #     GPU: <resource-quantity> # For AWS Inferentia/Trainium, the number of Neuron chips, not NeuronCores
     #     'anyscale/tpu_hosts': <resource-quantity> # Anyscale specific resource for TPU hosts, must be a whole number
     #     'anyscale/tpu_slices': <resource-quantity> # Anyscale specific resource for TPU slices, must be a whole number
     #     <custom-resource-key>: <resource-quantity> # Any Extended Resource registered in the Kubernetes cluster
-    #     # a list of accelerator types
+    #     # the accelerator type, as a one-item list
     #     accelerators:
     #       - <accelerator-type>
-    #       - <accelerator-type-2>
     #   nodeSelector:
     #     <node-selector-key>: <node-selector-value>
     #   tolerations:
@@ -314,6 +313,16 @@ workloads:
     #       cloud.google.com/gke-tpu-accelerator: tpu-v5-lite-podslice
     #       cloud.google.com/gke-tpu-topology: 4x4
     #       cloud.google.com/gke-spot: "true"
+    #   2CPU-6GB-1xINF2: # Example AWS Inferentia2 instance type (one inf2.xlarge chip)
+    #     resources:
+    #       CPU: 2
+    #       memory: 6Gi
+    #       # GPU counts Neuron chips, not NeuronCores. The pod requests one aws.amazon.com/neuron
+    #       # per chip, and Ray gets neuron_cores computed from the chip count (2 per Inferentia2
+    #       # or Trainium1 chip, 4 per Trainium2 chip). Ray tasks should request neuron_cores.
+    #       GPU: 1
+    #       accelerators:
+    #         - Inferentia2
     additional: {}
 
   # bool, enableAnyscaleRayHeadNodePDB, default: true
@@ -675,7 +684,7 @@ operator:
     image:
       registry: us-docker.pkg.dev
       image: anyscale-artifacts/public/kubernetes_manager
-      tag: "ci-195eb13c2c5989999ff99032be543f86c48eaa7f"
+      tag: "ci-f3ce864584850af57fa040ebe22385593863bcf1"
 
     resources:
       requests:
@@ -705,7 +714,7 @@ operator:
     image:
       registry: us-docker.pkg.dev
       image: anyscale-artifacts/public/vector_sidecar
-      tag: "0.57.0-0477b52f01d3"
+      tag: "0.57.0-81dce8e325ad"
 
     resources:
       requests:
