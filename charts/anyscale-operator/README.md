@@ -58,10 +58,6 @@ For advanced usage consult with Anyscale support.
 | `networking.gateway.ip` | string | `""` | IP address of the gateway. Either `ip` or `hostname` should be provided when using gateway. |
 | `networking.gateway.hostname` | string | `""` | Hostname of the gateway. Either `ip` or `hostname` should be provided when using gateway. |
 | `networking.gateway.apiVersion` | string | `"gateway.networking.k8s.io/v1"` | API version of the gateway. Supported values: `gateway.networking.k8s.io/v1`, `networking.istio.io/v1alpha3` |
-| `networking.gateway.bundled.enabled` | bool | `false` | Create a Gateway named `networking.gateway.name` in the release namespace on the AKS application routing Gateway API class (`approuting-istio`), behind a public load balancer. AKS runs the controller; enable application routing with Gateway API on the cluster first, or the install fails. Requires `networking.gateway.enabled`, apiVersion `gateway.networking.k8s.io/v1`, kind `Gateway`, and `hostname` (not `ip`) set to the load balancer's DNS-label hostname. The Gateway serves HTTPS only and accepts routes from the release namespace plus `workloads.managedNamespaces` when cross-namespace management is on (not supported with `discoverManagedNamespaces`). Mutually exclusive with `traefik.enabled` and `ingress-nginx.enabled`. |
-| `networking.gateway.bundled.domain` | string | `""` | The Anyscale user-data domain. The Gateway serves `*.i.<domain>` (sessions), `*.s.<domain>` (services) and `*.n.<domain>` (clouds with `per_cloud_domain`). Required when bundled. |
-| `networking.gateway.bundled.dnsLabel` | string | `""` | Azure DNS label on the load balancer's public IP, giving it the hostname `<dnsLabel>.<region>.cloudapp.azure.com`. Defaults to the cloud deployment ID, lowercased with `_` replaced by `-`. |
-| `networking.gateway.bundled.className` | string | `"approuting-istio"` | The GatewayClass AKS creates for application routing with Gateway API. |
 
 ### Workloads Configuration
 

@@ -143,29 +143,6 @@ networking:
     # weight reaches 100.
     kind: "Gateway"
 
-    # object, bundled
-    # Create the Gateway in the release namespace on the AKS application routing
-    # Gateway API implementation (GatewayClass "approuting-istio"), behind a public
-    # load balancer. AKS runs the controller; the chart installs none. Requires
-    # `enabled: true`, `name`, apiVersion "gateway.networking.k8s.io/v1", and
-    # `hostname` set to <dnsLabel>.<region>.cloudapp.azure.com.
-    bundled:
-      # bool, enabled, default: false
-      enabled: false
-      # string, domain, default: ""
-      # The Anyscale user-data domain (e.g. azure.anyscaleuserdata.com). The Gateway
-      # serves *.i.<domain> (sessions), *.s.<domain> (services) and *.n.<domain>
-      # (clouds with per_cloud_domain).
-      domain: ""
-      # string, dnsLabel, default: "" (the cloud deployment ID, lowercased, "_" -> "-")
-      # Azure DNS label on the load balancer's public IP, giving it the stable
-      # hostname <dnsLabel>.<region>.cloudapp.azure.com. Set `hostname` to match.
-      dnsLabel: ""
-      # string, className, default: "approuting-istio"
-      # The GatewayClass AKS creates when application routing with Gateway API is
-      # enabled on the cluster. The chart refuses to install when it is missing.
-      className: approuting-istio
-
 ################################################################
 # Workload configuration - settings that affect user workloads
 ################################################################

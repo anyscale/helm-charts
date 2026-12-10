@@ -10,14 +10,6 @@ Validate controlPlaneURL to ensure it doesn't end with a trailing slash
 {{- end -}}
 
 {{/*
-Mirrors GetK8sSafeString in go/infra/kubernetes_manager/common/common.go, which names the
-TLS secrets the bundled Gateway references; the two must agree byte for byte.
-*/}}
-{{- define "anyscale-operator.k8sSafe" -}}
-{{- . | lower | replace "_" "-" | trimAll "-_." -}}
-{{- end -}}
-
-{{/*
 Fail when the value is not a valid Kubernetes namespace name (RFC 1123 label).
 Call with (dict "field" "<values key>" "value" <candidate>).
 */}}
