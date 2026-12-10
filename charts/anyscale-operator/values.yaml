@@ -56,7 +56,7 @@ global:
       operator:
           registry: anyscaleoperator.azurecr.io/anyscale
           image: kubernetes_manager
-          tag: ci-f3ce864584850af57fa040ebe22385593863bcf1
+          tag: ci-adbd85dfe85d6e209111f5715e2ba13ba1c11dbb
       vector:
           registry: anyscaleoperator.azurecr.io/anyscale
           image: vector_sidecar
@@ -101,12 +101,12 @@ networking:
     enabled: false
 
     # string, name, default: ""
-    # The name of the gateway.
+    # The name of the gateway, or of the ListenerSet when kind is ListenerSet.
     name: ""
 
     # string, namespace, default: ""
-    # The namespace where the gateway is deployed.
-    # If different from the operator namespace, ReferenceGrants will be created for cross-namespace access.
+    # The namespace where the gateway (or the ListenerSet) is deployed.
+    # If a Gateway's namespace differs from the operator namespace, ReferenceGrants will be created for cross-namespace access.
     namespace: ""
 
     # string, ip, default: ""
@@ -126,6 +126,11 @@ networking:
     # Whether to enable auth fallback sidecar injection for service head pods.
     # When enabled, a 401-responder sidecar is injected on port 8401.
     serviceAuthFallbackEnabled: false
+
+    # string, kind, default: "Gateway"
+    # The kind which every HTTPRoute the operator's cloud
+    # creates attaches to: "Gateway" or "ListenerSet".
+    kind: "Gateway"
 
 ################################################################
 # Workload configuration - settings that affect user workloads
@@ -684,7 +689,7 @@ operator:
     image:
       registry: us-docker.pkg.dev
       image: anyscale-artifacts/public/kubernetes_manager
-      tag: "ci-f3ce864584850af57fa040ebe22385593863bcf1"
+      tag: "ci-adbd85dfe85d6e209111f5715e2ba13ba1c11dbb"
 
     resources:
       requests:

@@ -54,6 +54,7 @@ For advanced usage consult with Anyscale support.
 |-----------|------|---------|-------------|
 | `networking.gateway.enabled` | bool | `false` | Enable gateway support. If true, the operator will use Gateway CRs instead of Ingress resources. You must maintain the Gateway externally. |
 | `networking.gateway.name` | string | `""` | Name of the gateway to be used |
+| `networking.gateway.kind` | string | `"Gateway"` | Kind that `name` and `namespace` name: `Gateway`, or `ListenerSet` to attach routes to that ListenerSet's listeners. See `values.yaml` for what a ListenerSet needs. |
 | `networking.gateway.ip` | string | `""` | IP address of the gateway. Either `ip` or `hostname` should be provided when using gateway. |
 | `networking.gateway.hostname` | string | `""` | Hostname of the gateway. Either `ip` or `hostname` should be provided when using gateway. |
 | `networking.gateway.apiVersion` | string | `"gateway.networking.k8s.io/v1"` | API version of the gateway. Supported values: `gateway.networking.k8s.io/v1`, `networking.istio.io/v1alpha3` |
@@ -173,7 +174,7 @@ dcgm-exporter is unauthenticated and serves every GPU on its node to anything th
 |-----------|------|---------|-------------|
 | `operator.container.image.registry` | string | `"us-docker.pkg.dev"` | Operator container image registry |
 | `operator.container.image.image` | string | `"anyscale-artifacts/public/kubernetes_manager"` | Operator container image name |
-| `operator.container.image.tag` | string | `ci-f3ce864584850af57fa040ebe22385593863bcf1` | Operator container image tag. Updated with helm releases. Anyscale support may provide preview versions. |
+| `operator.container.image.tag` | string | `ci-adbd85dfe85d6e209111f5715e2ba13ba1c11dbb` | Operator container image tag. Updated with helm releases. Anyscale support may provide preview versions. |
 | `operator.container.resources.requests.memory` | string | `"512Mi"` | Operator container memory request |
 | `operator.container.resources.requests.cpu` | int | `1` | Operator container CPU request |
 | `operator.container.resources.limits.memory` | string | `"2Gi"` | Operator container memory limit |

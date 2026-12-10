@@ -113,6 +113,14 @@ spec:
         {{- if .Values.networking.gateway.serviceAuthFallbackEnabled }}
         - --service-auth-fallback-enabled=true
         {{- end }}
+        {{- $gatewayKind := .Values.networking.gateway.kind | default "Gateway" }}
+        {{- if not (has $gatewayKind (list "Gateway" "ListenerSet")) }}
+        {{- fail (printf "networking.gateway.kind must be Gateway or ListenerSet, got %q" $gatewayKind) }}
+        {{- end }}
+        {{- /* Gateway is the operator's default; an operator image older than the flag rejects it. */}}
+        {{- if eq $gatewayKind "ListenerSet" }}
+        - --gateway-kind=ListenerSet
+        {{- end }}
         {{- end }}
         {{- if .Values.workloads.targetNamespace }}
         {{- include "anyscale-operator.validateNamespaceName" (dict "field" "workloads.targetNamespace" "value" .Values.workloads.targetNamespace) }}
