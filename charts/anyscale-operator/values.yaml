@@ -128,19 +128,8 @@ networking:
     serviceAuthFallbackEnabled: false
 
     # string, kind, default: "Gateway"
-    # The kind name and namespace above name, which every HTTPRoute the operator's cloud
-    # creates attaches to: "Gateway" or "ListenerSet". A route naming a Gateway does not
-    # attach to its ListenerSets' listeners, so a cloud on a ListenerSet names that
-    # ListenerSet here; ip or hostname stay the Gateway's address. A ListenerSet needs
-    # apiVersion gateway.networking.k8s.io/v1 (the operator refuses to start with Istio)
-    # and its CRD in the cluster. The Gateway must let it attach through
-    # spec.allowedListeners (it allows none by default); without that the routes get no
-    # traffic and the operator reports no error. The operator makes no ReferenceGrants for
-    # a ListenerSet, so a ListenerSet outside the operator namespace whose listeners use
-    # the certificate Secrets needs its own ReferenceGrant. An Ingress-to-Gateway migration
-    # splits traffic only with kind Gateway (its proxy targets the Envoy Service named
-    # after the Gateway); with ListenerSet, Ingresses keep all traffic until the canary
-    # weight reaches 100.
+    # The kind which every HTTPRoute the operator's cloud
+    # creates attaches to: "Gateway" or "ListenerSet".
     kind: "Gateway"
 
 ################################################################
