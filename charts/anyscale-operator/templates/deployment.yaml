@@ -106,12 +106,20 @@ spec:
         {{- if .Values.networking.gateway.enabled }}
         - --enable-gateway=true
         - --gateway-name={{ .Values.networking.gateway.name }}
-        - --gateway-namespace={{ .Values.networking.gateway.namespace }}
+        - --gateway-namespace={{ .Values.networking.gateway.namespace | default (ternary .Release.Namespace "" .Values.networking.gateway.bundled.enabled) }}
         - --gateway-hostname={{ .Values.networking.gateway.hostname }}
         - --gateway-ip={{ .Values.networking.gateway.ip }}
         - --gateway-api-version={{ .Values.networking.gateway.apiVersion }}
         {{- if .Values.networking.gateway.serviceAuthFallbackEnabled }}
         - --service-auth-fallback-enabled=true
+        {{- end }}
+        {{- $gatewayKind := .Values.networking.gateway.kind | default "Gateway" }}
+        {{- if not (has $gatewayKind (list "Gateway" "ListenerSet")) }}
+        {{- fail (printf "networking.gateway.kind must be Gateway or ListenerSet, got %q" $gatewayKind) }}
+        {{- end }}
+        {{- /* Gateway is the operator's default; an operator image older than the flag rejects it. */}}
+        {{- if eq $gatewayKind "ListenerSet" }}
+        - --gateway-kind=ListenerSet
         {{- end }}
         {{- end }}
         {{- if .Values.workloads.targetNamespace }}

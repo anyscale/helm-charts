@@ -56,7 +56,7 @@ global:
       operator:
           registry: anyscaleoperator.azurecr.io/anyscale
           image: kubernetes_manager
-          tag: ci-f3ce864584850af57fa040ebe22385593863bcf1
+          tag: ci-adbd85dfe85d6e209111f5715e2ba13ba1c11dbb
       vector:
           registry: anyscaleoperator.azurecr.io/anyscale
           image: vector_sidecar
@@ -101,12 +101,12 @@ networking:
     enabled: false
 
     # string, name, default: ""
-    # The name of the gateway.
+    # The name of the gateway, or of the ListenerSet when kind is ListenerSet.
     name: ""
 
     # string, namespace, default: ""
-    # The namespace where the gateway is deployed.
-    # If different from the operator namespace, ReferenceGrants will be created for cross-namespace access.
+    # The namespace where the gateway (or the ListenerSet) is deployed.
+    # If a Gateway's namespace differs from the operator namespace, ReferenceGrants will be created for cross-namespace access.
     namespace: ""
 
     # string, ip, default: ""
@@ -126,6 +126,45 @@ networking:
     # Whether to enable auth fallback sidecar injection for service head pods.
     # When enabled, a 401-responder sidecar is injected on port 8401.
     serviceAuthFallbackEnabled: false
+
+    # string, kind, default: "Gateway"
+    # The kind name and namespace above name, which every HTTPRoute the operator's cloud
+    # creates attaches to: "Gateway" or "ListenerSet". A route naming a Gateway does not
+    # attach to its ListenerSets' listeners, so a cloud on a ListenerSet names that
+    # ListenerSet here; ip or hostname stay the Gateway's address. A ListenerSet needs
+    # apiVersion gateway.networking.k8s.io/v1 (the operator refuses to start with Istio)
+    # and its CRD in the cluster. The Gateway must let it attach through
+    # spec.allowedListeners (it allows none by default); without that the routes get no
+    # traffic and the operator reports no error. The operator makes no ReferenceGrants for
+    # a ListenerSet, so a ListenerSet outside the operator namespace whose listeners use
+    # the certificate Secrets needs its own ReferenceGrant. An Ingress-to-Gateway migration
+    # splits traffic only with kind Gateway (its proxy targets the Envoy Service named
+    # after the Gateway); with ListenerSet, Ingresses keep all traffic until the canary
+    # weight reaches 100.
+    kind: "Gateway"
+
+    # object, bundled
+    # Create the Gateway in the release namespace on the AKS application routing
+    # Gateway API implementation (GatewayClass "approuting-istio"), behind a public
+    # load balancer. AKS runs the controller; the chart installs none. Requires
+    # `enabled: true`, `name`, apiVersion "gateway.networking.k8s.io/v1", and
+    # `hostname` set to <dnsLabel>.<region>.cloudapp.azure.com.
+    bundled:
+      # bool, enabled, default: false
+      enabled: false
+      # string, domain, default: ""
+      # The Anyscale user-data domain (e.g. azure.anyscaleuserdata.com). The Gateway
+      # serves *.i.<domain> (sessions), *.s.<domain> (services) and *.n.<domain>
+      # (clouds with per_cloud_domain).
+      domain: ""
+      # string, dnsLabel, default: "" (the cloud deployment ID, lowercased, "_" -> "-")
+      # Azure DNS label on the load balancer's public IP, giving it the stable
+      # hostname <dnsLabel>.<region>.cloudapp.azure.com. Set `hostname` to match.
+      dnsLabel: ""
+      # string, className, default: "approuting-istio"
+      # The GatewayClass AKS creates when application routing with Gateway API is
+      # enabled on the cluster. The chart refuses to install when it is missing.
+      className: approuting-istio
 
 ################################################################
 # Workload configuration - settings that affect user workloads
@@ -684,7 +723,7 @@ operator:
     image:
       registry: us-docker.pkg.dev
       image: anyscale-artifacts/public/kubernetes_manager
-      tag: "ci-f3ce864584850af57fa040ebe22385593863bcf1"
+      tag: "ci-adbd85dfe85d6e209111f5715e2ba13ba1c11dbb"
 
     resources:
       requests:
