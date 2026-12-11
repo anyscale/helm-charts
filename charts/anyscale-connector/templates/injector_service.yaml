@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: kuberay-telemetry-injector
+  name: {{ include "anyscale-connector.webhook.serviceName" . | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "anyscale-connector.labels" . | nindent 4 }}

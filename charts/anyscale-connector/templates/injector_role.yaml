@@ -2,7 +2,7 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: kuberay-telemetry-injector
+  name: anyscale-connector-webhook
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "anyscale-connector.labels" . | nindent 4 }}

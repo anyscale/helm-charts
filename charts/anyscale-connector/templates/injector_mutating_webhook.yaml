@@ -3,24 +3,70 @@ kind: MutatingWebhookConfiguration
 metadata:
   # Cluster-scoped, so the name is namespace-suffixed to let multiple connector
   # installs (one per cloud) coexist in a cluster without clobbering each other.
-  name: kuberay-telemetry-injector-{{ .Release.Namespace }}
+  name: anyscale-connector-webhook-{{ .Release.Namespace }}
   labels:
     {{- include "anyscale-connector.labels" . | nindent 4 }}
+  {{- with .Values.webhook.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 webhooks:
   # One entry per (resource, operation). The operations carry different failure
   # policies: a CREATE that cannot reach Anyscale must not be admitted, while a DELETE
-  # is only a teardown notification and must never block your delete.
+  # is only a teardown notification and must never block your delete. A RayService UPDATE
+  # is sent so that a direct edit of a RayService Anyscale manages can be refused; it fails
+  # like CREATE, since a blocked edit is recoverable and an admitted stray edit of a
+  # platform-rendered CR is not. The RayService CREATE and UPDATE matchConditions below keep
+  # Anyscale's own writes out, and the UPDATE ones keep out finalizer-only writes and edits
+  # of a RayService that is not Anyscale's, unless they add its label.
   #
-  # RayJob and RayCluster need separate entries rather than one rule listing both,
-  # because matchConditions are per-webhook and the two kinds are selected on different
-  # things -- an embedded cluster spec vs the workspace annotation.
+  # The RayCluster UPDATE only tells Anyscale that a scheduler-governed cluster's worker
+  # groups changed, so it can ask for capacity right away. Nothing is mutated or refused on
+  # it, so it fails open: a scale-up never waits on Anyscale.
+  #
+  # The RayCluster CREATE and DELETE carry two kinds of cluster, which Anyscale tells apart by
+  # their annotations: a workspace, and the cluster KubeRay builds for a scheduler-governed
+  # RayJob or RayService that Anyscale submitted, so Anyscale can admit or release that
+  # cluster's pods right away. The governed cluster's CREATE fails like any other CREATE:
+  # with Anyscale unreachable its pods could not be admitted anyway.
+  #
+  # Each kind needs its own entries rather than one rule listing them all, because
+  # matchConditions are per-webhook and the kinds are selected on different things -- an
+  # embedded cluster spec (under a kind-specific key) vs the workspace annotation.
   {{- $hooks := list
-        (dict "name" "inject.telemetry.anyscale.com" "resource" "rayjobs" "operation" "CREATE" "failurePolicy" .Values.webhook.failurePolicy)
-        (dict "name" "teardown.telemetry.anyscale.com" "resource" "rayjobs" "operation" "DELETE" "failurePolicy" "Ignore")
-        (dict "name" "inject-workspace.telemetry.anyscale.com" "resource" "rayclusters" "operation" "CREATE" "failurePolicy" .Values.webhook.failurePolicy)
-        (dict "name" "teardown-workspace.telemetry.anyscale.com" "resource" "rayclusters" "operation" "DELETE" "failurePolicy" "Ignore") }}
+        (dict "resource" "rayjobs"     "operation" "CREATE" "failurePolicy" .Values.webhook.failurePolicy)
+        (dict "resource" "rayjobs"     "operation" "DELETE" "failurePolicy" "Ignore")
+        (dict "resource" "rayclusters" "operation" "CREATE" "failurePolicy" .Values.webhook.failurePolicy)
+        (dict "resource" "rayclusters" "operation" "DELETE" "failurePolicy" "Ignore")
+        (dict "resource" "rayclusters" "operation" "UPDATE" "failurePolicy" "Ignore")
+        (dict "resource" "rayservices" "operation" "CREATE" "failurePolicy" .Values.webhook.failurePolicy)
+        (dict "resource" "rayservices" "operation" "UPDATE" "failurePolicy" .Values.webhook.failurePolicy)
+        (dict "resource" "rayservices" "operation" "DELETE" "failurePolicy" "Ignore")
+  }}
+
+  {{- /* Named CEL checks, built once from _cel.tpl and reused by the hooks below. */}}
+  {{- $metaEq   := "anyscale-connector.cel.metaEq" }}
+  {{- $metaEqOn := "anyscale-connector.cel.metaEqOn" }}
+  {{- $isWorkspace := include $metaEq (dict "field" "annotations" "key" "anyscale.com/workspace" "value" "true") }}
+  {{- $isGoverned  := include $metaEq (dict "field" "labels"      "key" "anyscale.com/anyscale-scheduler"          "value" "true") }}
+  {{- $isSubmitted := include $metaEq (dict "field" "annotations" "key" "telemetry.anyscale.com/sidecars-injected" "value" "true") }}
+  {{- /* UPDATE only, so both sides are set: no null checks. */}}
+  {{- $platformOrigin := dict "field" "labels" "key" "anyscale.com/service-origin" "value" "platform" }}
+  {{- $isPlatformOrigin := printf "(%s) || (%s)"
+        (include $metaEqOn (merge (dict "obj" "object") $platformOrigin))
+        (include $metaEqOn (merge (dict "obj" "oldObject") $platformOrigin)) }}
+  {{- /* New object only: an UPDATE that removes the label is not sent. */}}
+  {{- $isGovernedNow := include $metaEqOn (dict "obj" "object" "field" "labels" "key" "anyscale.com/anyscale-scheduler" "value" "true") }}
+  {{- $notPlatform   := include "anyscale-connector.cel.notPlatform" $ }}
+  {{- $workerGroupsChanged := include "anyscale-connector.cel.changed" (dict "sel" "spec.workerGroupSpecs" "empty" "[]") }}
+  {{- $ownFieldsChanged := join " || " (list
+        (include "anyscale-connector.cel.changed" (dict "sel" "spec"                 "empty" "{}"))
+        (include "anyscale-connector.cel.changed" (dict "sel" "metadata.labels"      "empty" "{}"))
+        (include "anyscale-connector.cel.changed" (dict "sel" "metadata.annotations" "empty" "{}"))) }}
+
+  {{- /* Each webhook is named <resource>.<operation>.connector.anyscale.com: one per (resource, operation). */}}
   {{- range $hook := $hooks }}
-  - name: {{ $hook.name }}
+  - name: {{ printf "%s.%s.connector.anyscale.com" $hook.resource (lower $hook.operation) }}
     admissionReviewVersions: ["v1"]
     # The webhook records the workload with Anyscale as a side effect of admission,
     # except on dry-run, which the connector short-circuits without calling Anyscale.
@@ -29,7 +75,7 @@ webhooks:
     timeoutSeconds: 10
     clientConfig:
       service:
-        name: kuberay-telemetry-injector
+        name: {{ include "anyscale-connector.webhook.serviceName" $ | quote }}
         namespace: {{ $.Release.Namespace }}
         path: /mutate
         port: 443
@@ -37,8 +83,8 @@ webhooks:
       # caBundle intentionally omitted: the in-cluster cert rotator sets it, and
       # any value here would go stale on rotation.
       {{- else }}
-      # Operator-supplied CA. With cert-manager, drop webhook.caBundle and annotate:
-      #   cert-manager.io/inject-ca-from: <namespace>/<certificate-name>
+      # Operator-supplied CA. With cert-manager, drop webhook.caBundle and set
+      # webhook.annotations."cert-manager.io/inject-ca-from": <namespace>/<certificate-name>
       caBundle: {{ $.Values.webhook.caBundle }}
       {{- end }}
     rules:
@@ -63,21 +109,73 @@ webhooks:
             {{- end }}
     # Requires Kubernetes >= 1.28, the supported floor: on older clusters matchConditions
     # are ignored and a RayCluster without the workspace annotation is rejected rather
-    # than left alone.
-    #
-    # Both operands are needed in each: `oldObject` is null on CREATE, `object` is null
-    # on DELETE.
+    # than left alone. The CEL comes from _cel.tpl, which checks both `object` (null on
+    # DELETE) and `oldObject` (null on CREATE) where an operation needs it.
     matchConditions:
     {{- if eq $hook.resource "rayclusters" }}
-      # Opt-in only. An un-annotated RayCluster never reaches the webhook, so adding
-      # workspace support cannot change how an existing cluster is admitted.
-      - name: is-anyscale-workspace
-        expression: "(object != null && has(object.metadata.annotations) && 'anyscale.com/workspace' in object.metadata.annotations && object.metadata.annotations['anyscale.com/workspace'] == 'true') || (oldObject != null && has(oldObject.metadata.annotations) && 'anyscale.com/workspace' in oldObject.metadata.annotations && oldObject.metadata.annotations['anyscale.com/workspace'] == 'true')"
+      {{- /* ── RayClusters ───────────────────────────────────────────────────────────── */}}
+      {{- if eq $hook.operation "UPDATE" }}
+      # Only clusters Anyscale's scheduler governs. KubeRay copies the label from the RayJob
+      # or RayService onto the RayCluster it creates.
+      - name: is-scheduler-governed
+        expression: {{ $isGovernedNow | quote }}
+      # Only when the worker groups changed: replicas, a template, a group added or removed.
+      # Compared directly, because the webhook runs before metadata.generation is bumped.
+      - name: worker-groups-changed
+        expression: {{ $workerGroupsChanged | quote }}
+      # Anyscale already knows about its own writes.
+      - name: not-the-platform
+        expression: {{ $notPlatform | quote }}
+      {{- else }}
+      # Opt-in only: a workspace, or the cluster KubeRay builds for a scheduler-governed RayJob
+      # or RayService that Anyscale submitted (KubeRay copies the parent's label and injected
+      # annotation onto it). Any other RayCluster never reaches the webhook, so this cannot
+      # change how an existing cluster is admitted, and one you create with the scheduler
+      # label but outside Anyscale is never sent.
+      - name: is-workspace-or-governed
+        expression: {{ printf "(%s) || ((%s) && (%s))" $isWorkspace $isGoverned $isSubmitted | quote }}
+      {{- end }}
+
+    {{- else if eq $hook.resource "rayservices" }}
+      {{- /* ── RayServices ───────────────────────────────────────────────────────────── */}}
+      # A RayService embeds its cluster under spec.rayClusterConfig, not spec.rayClusterSpec.
+      - name: has-embedded-raycluster
+        expression: {{ include "anyscale-connector.cel.hasSpec" "rayClusterConfig" | quote }}
+      {{- if ne $hook.operation "DELETE" }}
+      # Anyscale creates and changes the RayServices it manages through the connector, as
+      # the account its pod runs as (connector_deployment.yaml); those objects arrive
+      # complete and already recorded, and on CREATE the refusal of Anyscale's own label
+      # would otherwise hit them. Everyone else's CREATE is recorded and injected, everyone
+      # else's UPDATE is refused when the object is Anyscale's.
+      - name: not-the-platform
+        expression: {{ $notPlatform | quote }}
+      {{- end }}
+      {{- if eq $hook.operation "UPDATE" }}
+      # Only an edit of what Anyscale authored: spec, labels, annotations. A finalizer-only
+      # write stays out: the KubeRay operator's (1.6.2 and later put ray.io/rayservice-finalizer
+      # on every RayService; nothing earlier writes this object), the garbage collector's
+      # after a cascading delete, so with failurePolicy Fail an unreachable Anyscale cannot
+      # stall a deletion. The operator re-sends the object in its own types' shape, which can
+      # differ from what is stored; such a write is selected and Anyscale admits it as
+      # changing nothing. Status goes to the subresource and never arrives. Compared field by
+      # field: a mutating webhook runs before the API server bumps metadata.generation, so
+      # generation is no spec-changed signal here.
+      - name: spec-labels-or-annotations-changed
+        expression: {{ $ownFieldsChanged | quote }}
+      # Only a RayService that is Anyscale's before or after the write, so stripping the label
+      # and claiming it are both sent. Your own RayServices' edits are admitted untouched, so
+      # they are never sent and never wait on Anyscale: with Anyscale unreachable this hook
+      # follows webhook.failurePolicy, refusing the write under Fail and admitting it under Ignore.
+      - name: has-platform-origin
+        expression: {{ $isPlatformOrigin | quote }}
+      {{- end }}
+
     {{- else }}
+      {{- /* ── RayJobs ───────────────────────────────────────────────────────────────── */}}
       # Only intercept RayJobs that embed a RayCluster. Cluster-selector jobs (which target
       # an existing RayCluster) carry no rayClusterSpec, so there is nothing to inject --
       # skip the admission round-trip entirely.
       - name: has-embedded-raycluster
-        expression: "(object != null && has(object.spec.rayClusterSpec)) || (oldObject != null && has(oldObject.spec.rayClusterSpec))"
+        expression: {{ include "anyscale-connector.cel.hasSpec" "rayClusterSpec" | quote }}
     {{- end }}
   {{- end }}

@@ -7,8 +7,11 @@ description: >-
   cluster to Anyscale: reports connector health and injects telemetry into KubeRay
   workloads; the Cluster Telemetry Gateway and Observability API are optional.
 type: application
-version: 0.2.0
-appVersion: "0.2.0"
+# matchConditions on the webhooks need 1.28; older API servers would drop them and send
+# every write to Anyscale.
+kubeVersion: ">=1.28.0-0"
+version: 0.3.0
+appVersion: "0.3.0"
 dependencies:
   - name: kuberay-operator
     version: "1.7.0"

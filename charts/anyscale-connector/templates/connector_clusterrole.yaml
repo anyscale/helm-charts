@@ -28,14 +28,20 @@ rules:
   - apiGroups: ["networking.k8s.io"]
     resources: ["ingresses"]
     verbs: ["create", "get", "list", "watch", "update", "patch", "delete"]
-  # Read-only: a head pod's presence is how a live dashboard is told from an orphan.
+  # Granted whatever gateway.enabled says, so routes stay removable after it is turned off.
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes"]
+    verbs: ["create", "get", "list", "watch", "update", "patch", "delete"]
+  # Reads tell a live dashboard from an orphan; patch removes the GRS scheduling gate
+  # from governed pods once the scheduler admits them.
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["get", "list", "watch"]
-  # Workspace storage: the volume a workspace's files, editor state, and git config live
-  # on. A claim normally outlives the cluster that used it, so recreating a workspace
-  # reattaches its data; `delete` is used only when someone explicitly asks for the
-  # storage to be reclaimed along with the workspace.
+    verbs: ["get", "list", "watch", "patch"]
+  # Cluster storage: the shared volume each workspace mounts at /mnt/cluster_storage. A claim
+  # outlives the cluster that used it; `delete` is used only when the workspace is deleted.
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
     verbs: ["create", "get", "list", "watch", "update", "patch", "delete"]
+  {{- with .Values.connector.extraClusterRoleRules }}
+  {{- toYaml . | nindent 2 }}
+  {{- end }}

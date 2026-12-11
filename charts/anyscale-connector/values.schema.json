@@ -3,6 +3,14 @@
   "title": "Anyscale Connector values",
   "description": "Constrains the values that must be supplied, and the set of top-level keys. Contents below the top level stay unrestricted, so overrides are free-form; a key at the wrong level is not, because Helm would otherwise ignore it silently and render the chart default.",
   "type": "object",
+  "definitions": {
+    "ingressAddress": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^$|^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$|^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z0-9][A-Za-z0-9-]{0,61}[A-Za-z]$",
+      "description": "An IPv4 address or a hostname with no trailing dot, for example lb.example.com."
+    }
+  },
   "properties": {
     "global": {
       "type": "object",
@@ -27,16 +35,35 @@
             }
           },
           "required": ["tag"]
-        }
+        },
+        "ingressAddress": { "$ref": "#/definitions/ingressAddress" }
       },
       "required": ["cloudId", "cloudResourceId", "image"]
     },
+    "gateway": {
+      "type": ["object", "null"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "name": { "type": "string", "maxLength": 253, "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" },
+        "namespace": { "type": "string", "maxLength": 63, "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" },
+        "address": { "$ref": "#/definitions/ingressAddress" }
+      }
+    },
+    "storage": { "type": "object" },
     "connector": { "type": "object" },
     "forwarder": { "type": "object" },
     "vector": { "type": "object" },
     "webhook": { "type": "object" },
     "clusterTelemetry": { "type": "object" },
-    "observabilityApi": { "type": "object" },
+    "observabilityApi": {
+      "type": "object",
+      "properties": {
+        "ingress": {
+          "type": "object",
+          "properties": { "address": { "$ref": "#/definitions/ingressAddress" } }
+        }
+      }
+    },
     "kuberay-operator": { "type": "object" },
     "dcgm-exporter": { "type": "object" },
     "traefik": { "type": "object" }

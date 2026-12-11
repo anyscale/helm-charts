@@ -37,6 +37,7 @@ spec:
             {{- include "anyscale-connector.connector.coreArgs" . | nindent 12 }}
             - --connector-version={{ .Chart.Version }}
             - --log-file=/tmp/anyscale/logs/connector.log
+            - --leader-election=true
             {{- with .Values.connector.metricsHost }}
             - --metrics-host={{ . }}
             {{- end }}
@@ -47,12 +48,12 @@ spec:
             - --health-port={{ .Values.connector.healthPort }}
             - --metrics-server-port={{ .Values.connector.metricsPort }}
             - --cert-dir=/etc/webhook/tls
-            - --webhook-service-name=kuberay-telemetry-injector
-            - --mutating-webhook-config-name=kuberay-telemetry-injector-{{ .Release.Namespace }}
-            - --cert-secret-name=kuberay-telemetry-injector-certs
+            - --webhook-service-name={{ include "anyscale-connector.webhook.serviceName" . }}
+            - --mutating-webhook-config-name=anyscale-connector-webhook-{{ .Release.Namespace }}
+            - --cert-secret-name=anyscale-connector-webhook-certs
             - --manage-certs={{ .Values.webhook.manageCerts }}
-            {{- with include "anyscale-connector.workloadIngressClassName" . }}
-            - --default-ingress-class-name={{ . }}
+            {{- with include "anyscale-connector.connector.clusterArgs" . | trim }}
+            {{- . | nindent 12 }}
             {{- end }}
             {{- with include "anyscale-connector.connector.telemetryArgs" . }}
             {{- . | nindent 12 }}
@@ -160,7 +161,7 @@ spec:
           # of the Secret. optional: true because the Secret starts out empty (see
           # injector_cert_secret.yaml); kubelet fills it in once the rotator populates it.
           secret:
-            secretName: kuberay-telemetry-injector-certs
+            secretName: anyscale-connector-webhook-certs
             optional: true
           {{- else }}
           # Operator-provided TLS Secret.
