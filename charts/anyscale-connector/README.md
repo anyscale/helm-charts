@@ -86,17 +86,61 @@ Leave both off (the default). Point GPU metrics at your exporter with
 `clusterTelemetry.dcgmNamespace` and, if its Service is not named `nvidia-dcgm-exporter`,
 `clusterTelemetry.dcgmServiceName`. An operator you already run needs no configuration.
 
+### Ingress controller
+
+This chart's Observability API Ingress and the Ingresses Anyscale creates for your workloads and
+services need one ingress controller on the cluster. If the cluster already runs one that meets the
+contract below, for example the Anyscale operator's bundled traefik (class `anyscale-traefik`),
+reuse it: leave `traefik.enabled` off and set both `global.ingressClassName` and
+`observabilityApi.ingress.className` to its class. A second controller adds a second load balancer,
+and two controllers that serve one Ingress overwrite each other's address on its status, which is
+the address Anyscale registers in DNS.
+
+The controller must:
+
+- serve the Ingresses that name its class and honor their `spec.tls` Secret (nginx, traefik and
+  haproxy do);
+- honor the `nginx.ingress.kubernetes.io/canary*` annotations Anyscale uses to shift traffic between
+  service versions (ingress-nginx does; traefik does through its Ingress NGINX provider);
+- accept the `nginx.ingress.kubernetes.io/server-snippet` Anyscale puts on a service's Ingresses to
+  require the service's bearer token. On ingress-nginx that is `allow-snippet-annotations: "true"`
+  together with `annotations-risk-level: Critical` in the controller's ConfigMap, both off by
+  default; without them ingress-nginx refuses the Ingress and the service never receives traffic.
+  Traefik's Ingress NGINX provider needs `allowSnippetAnnotations` and skips the Ingress without it.
+  It reads a quoted operand only up to its first whitespace; the gate the connector applies has none
+  inside its quotes (`"^Bearer\x20<token>$"`). An Anyscale operator whose Ingresses go to the same
+  traefik needs its `networking.ingress.nginxCompatibleTraefik` on (implied when that traefik is the
+  operator's bundled one);
+- publish its load balancer's address on each Ingress's status (ingress-nginx does; traefik's
+  provider does with `publishService`), unless you set that address in `global.ingressAddress`. A
+  workload or service can name its own with an `anyscale.com/ingress-address` annotation.
+
+On a traefik you run, select the class by name (`ingressClassByName: true`) under a
+`controllerClass` that no IngressClass carries: the Ingress NGINX provider also serves every
+IngressClass whose controller equals `controllerClass`, so its default, `k8s.io/ingress-nginx`, also
+serves ingress-nginx's Ingresses, and `traefik.io/ingress-controller` every other traefik's.
+
+Every IngressClass the upstream traefik chart creates, the bundled one included, carries
+`traefik.io/ingress-controller`, and a traefik whose standard Ingress provider has no
+`providers.kubernetesIngress.ingressClass` serves all of them: it ignores the nginx annotations, so
+Anyscale's Ingresses get no token check or canary split through it, and it writes its own address
+on their status. Set that value on such a traefik before you enable the bundled one or reuse
+another beside it.
+
 ### The bundled ingress controller
 
-With `traefik.enabled=true` the chart installs the upstream traefik chart as a subchart, meant for
-quick setup rather than production: one replica, cluster-wide RBAC, and traefik's CRDs installed
-cluster-wide. Helm installs CRDs once and never upgrades or removes them, so they outlive
-`helm uninstall` (`kubectl get crd | grep traefik.io` lists them) and are upgraded by hand, as the
-operator's are. The controller serves the Ingresses that name its class,
-`anyscale-connector-traefik`: this chart's Observability API Ingress and the per-workload dashboard
-Ingresses Anyscale creates. Both `observabilityApi.ingress.className` and `global.ingressClassName`
-default to that class, and it is never the cluster's default IngressClass. Its Service is a cloud
-`LoadBalancer`; put your cloud's settings under `traefik.service.annotations`, for example on AWS:
+With `traefik.enabled=true` the chart installs the upstream traefik chart as a subchart, for a
+cluster with no controller that meets the contract. It is meant for quick setup rather than
+production: one replica, cluster-wide RBAC, and traefik's CRDs installed cluster-wide. Helm installs
+CRDs once and never upgrades or removes them, so they outlive `helm uninstall`
+(`kubectl get crd | grep traefik.io` lists them) and are upgraded by hand, as the operator's are. It
+runs traefik's Ingress NGINX provider only and serves the Ingresses that name its class,
+`anyscale-connector-traefik`, selected by name under its own controller class, with
+`traefik.providers.kubernetesIngressNGINX.allowSnippetAnnotations` on (the provider parses a fixed
+set of directives, not arbitrary nginx configuration). Both `observabilityApi.ingress.className` and
+`global.ingressClassName` default to that class, and it is never the cluster's default IngressClass.
+Its Service is a cloud `LoadBalancer`; put your cloud's settings under `traefik.service.annotations`,
+for example on AWS:
 
 ```yaml
 traefik:
@@ -108,15 +152,24 @@ traefik:
 ```
 
 Any upstream traefik value can be set under `traefik`; renaming the class takes both
-`traefik.ingressClass.name` and `traefik.providers.kubernetesIngress.ingressClass`.
-
-For production, or with a controller you already run, leave `traefik.enabled` off and set
-`observabilityApi.ingress.className` to its IngressClass. The class must honor the Ingress's
-`spec.tls` Secret (nginx, traefik and haproxy do).
+`traefik.ingressClass.name` and `traefik.providers.kubernetesIngressNGINX.ingressClass` (the
+provider selects its class by name), and the chart refuses to render when they differ or when the
+standard Ingress provider is turned on beside it.
 
 Enabling `kuberay-operator` next to an existing operator fails at install time: the operator's
 resource names are fixed (`kuberay-operator`), so Helm refuses to take ownership of them. That
 is the intended outcome; disable the subchart and keep the existing install.
+
+### Gateway API
+
+Create the Gateway first. Its HTTPS listener for `*.i.<your domain>` references Secret
+`anyscale-<cloud-resource-id>-certificate`, with the ID lowercased and underscores turned into dashes:
+cloud resource `cldrsrc_abc123` gives `anyscale-cldrsrc-abc123-certificate`. The Secret doesn't need to exist yet.
+The listener's `allowedRoutes` must admit routes from the connector namespace and the workload namespaces.
+Read the Gateway's address (`.status.addresses[0].value`), then run one `helm upgrade` setting `gateway.name`,
+`gateway.namespace`, `gateway.address` and `gateway.enabled=true`. The connector then copies the certificate into
+`gateway.namespace`. Anyone who can read Secrets in that namespace can read the wildcard private key.
+After changing `gateway.namespace`, restart workspaces first, then delete the old Secret.
 
 ## Upgrading the KubeRay operator
 

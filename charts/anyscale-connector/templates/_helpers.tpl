@@ -30,7 +30,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 
 {{/*
 Selector labels for the connector Deployment, also matched by the
-kuberay-telemetry-injector Service.
+webhook Service (webhook.serviceName).
 */}}
 {{- define "anyscale-connector.connector.selectorLabels" -}}
 app.kubernetes.io/name: {{ include "anyscale-connector.name" . }}
@@ -138,6 +138,39 @@ gateway scrape inputs close them.
 - --cloud-resource-id={{ required "global.cloudResourceId is required" .Values.global.cloudResourceId }}
 - --control-plane-host={{ include "anyscale-connector.controlPlaneHost" . }}
 - --token-path=/var/run/secrets/anyscale/connector-token
+{{- with .Values.global.shardId }}
+- --shard-id={{ . }}
+{{- end }}
+{{- end }}
+
+{{- define "anyscale-connector.connector.clusterArgs" -}}
+{{- with include "anyscale-connector.workloadIngressClassName" . }}
+- --default-ingress-class-name={{ . }}
+{{- end }}
+{{- with .Values.global.ingressAddress }}
+- --ingress-address={{ . }}
+{{- end }}
+{{- /* A release predating the gateway block leaves .Values.gateway nil under --reuse-values. */}}
+{{- $gateway := .Values.gateway | default dict }}
+{{- if $gateway.enabled }}
+- --gateway-enabled=true
+{{- $_ := required "gateway.name is required when gateway.enabled is true" $gateway.name }}
+{{- $_ := required "gateway.namespace is required when gateway.enabled is true" $gateway.namespace }}
+{{- $_ := required "gateway.address is required when gateway.enabled is true" $gateway.address }}
+{{- end }}
+{{- with $gateway.name }}
+- --gateway-name={{ . }}
+{{- end }}
+{{- with $gateway.namespace }}
+- --gateway-namespace={{ . }}
+{{- end }}
+{{- with $gateway.address }}
+- --gateway-address={{ . }}
+{{- end }}
+{{- if .Values.storage.cluster.enabled }}
+- --cluster-storage-class-name={{ required "storage.cluster.storageClassName is required when storage.cluster.enabled is true, and must be a ReadWriteMany StorageClass" .Values.storage.cluster.storageClassName }}
+- --cluster-storage-size={{ required "storage.cluster.size is required when storage.cluster.enabled is true" .Values.storage.cluster.size }}
+{{- end }}
 {{- end }}
 
 {{- define "anyscale-connector.connector.telemetryArgs" -}}
@@ -335,4 +368,13 @@ controller's when on, else empty (the cluster's default class applies).
 {{- else if .Values.traefik.enabled -}}
 {{- include "anyscale-connector.ingressController.className" . -}}
 {{- end -}}
+{{- end }}
+
+{{/*
+The webhook Service name. Defaulted here as well as in values.yaml, because
+`helm upgrade --reuse-values` keeps an older release's values, which have no
+webhook.serviceName.
+*/}}
+{{- define "anyscale-connector.webhook.serviceName" -}}
+{{- .Values.webhook.serviceName | default "anyscale-connector-webhook" -}}
 {{- end }}

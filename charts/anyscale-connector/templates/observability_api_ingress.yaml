@@ -1,4 +1,5 @@
-{{- if and .Values.observabilityApi.enabled .Values.observabilityApi.ingress.enabled }}
+{{- $gateway := .Values.gateway | default dict }}
+{{- if and .Values.observabilityApi.enabled .Values.observabilityApi.ingress.enabled (not $gateway.enabled) }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -6,6 +7,10 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "anyscale-connector.labels" . | nindent 4 }}
+  {{- with .Values.observabilityApi.ingress.address }}
+  annotations:
+    anyscale.com/ingress-address: {{ . | quote }}
+  {{- end }}
 spec:
   ingressClassName: {{ include "anyscale-connector.observabilityApi.ingressClassName" . }}
   tls:

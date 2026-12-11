@@ -129,6 +129,9 @@ spec:
           args:
             - --control-plane-host=$(CONTROL_PLANE_HOST)
             - --cloud-resource-id={{ .Values.global.cloudResourceId }}
+            {{- with .Values.global.shardId }}
+            - --shard-id={{ . }}
+            {{- end }}
             # Second listener, for the gateway's own logs. Same host as above unless
             # Anyscale gave you a separate one.
             {{- with .Values.clusterTelemetry.logsHost }}

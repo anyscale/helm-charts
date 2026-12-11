@@ -1,0 +1,34 @@
+# The connector's leader election Lease (--leader-election): only the holder runs operations,
+# so the old and new pod of a rolling upgrade never both execute them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: anyscale-connector-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "anyscale-connector.labels" . | nindent 4 }}
+rules:
+  # create cannot be scoped to a resourceName.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["anyscale-connector"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: anyscale-connector-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "anyscale-connector.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: anyscale-connector-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.connector.serviceAccount.name }}
+    namespace: {{ .Release.Namespace }}

@@ -105,6 +105,9 @@ spec:
           imagePullPolicy: {{ .Values.connector.image.pullPolicy }}
           args:
             {{- include "anyscale-connector.connector.coreArgs" . | nindent 12 }}
+            {{- with include "anyscale-connector.connector.clusterArgs" . | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with include "anyscale-connector.connector.telemetryArgs" . }}
             {{- . | nindent 12 }}
             {{- end }}

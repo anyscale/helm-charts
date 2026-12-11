@@ -1,0 +1,14 @@
+{{- /* Renders nothing: fails the render when the bundled traefik would serve no Ingress, or other traefiks' too. */ -}}
+{{- if .Values.traefik.enabled }}
+{{- $provider := .Values.traefik.providers.kubernetesIngressNGINX }}
+{{- if not $provider.enabled }}
+{{- fail "traefik.providers.kubernetesIngressNGINX.enabled must stay on: it is the only traefik provider that honors the nginx annotations Anyscale sets" }}
+{{- end }}
+{{- $class := include "anyscale-connector.ingressController.className" . }}
+{{- if ne $provider.ingressClass $class }}
+{{- fail (printf "traefik.providers.kubernetesIngressNGINX.ingressClass is %q but the IngressClass is named %q: the provider selects its class by name, so set both" $provider.ingressClass $class) }}
+{{- end }}
+{{- if .Values.traefik.providers.kubernetesIngress.enabled }}
+{{- fail "traefik.providers.kubernetesIngress.enabled: the standard provider also serves the bundled class, routing every Ingress twice, and with no class filter every other traefik's class; the bundled traefik runs the Ingress NGINX provider only" }}
+{{- end }}
+{{- end }}

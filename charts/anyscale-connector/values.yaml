@@ -21,7 +21,7 @@ global:
   image:
     registry: us-docker.pkg.dev/anyscale-artifacts/public
     # Anyscale release tag. Required.
-    tag: "ci-c4abc170c47a124f135b130e6ddb70d1e77d72a4"
+    tag: "ci-828e0cb07dd0c4c9616ae9c17c8864f148657c48"
 
   # Every component egresses to one host, derived as <cloudId>.<controlPlaneDomain>:443
   # with the cloud id lowercased and underscores turned to hyphens. Run `helm template`
@@ -35,10 +35,23 @@ global:
   # Namespaces where RayJobs are tracked by Anyscale
   allowedNamespaces: []
 
-  # IngressClass for the Ingresses Anyscale creates for your workloads. Empty uses your
-  # cluster's default IngressClass; set this if your cluster marks none default. A
-  # workload can override it with an anyscale.com/ingress-class-name annotation.
+  # IngressClass for the Ingresses Anyscale creates for your workloads and services; its
+  # controller must meet the contract in the README. Empty uses the bundled traefik's class
+  # when traefik.enabled, else your cluster's default IngressClass; set this if your cluster
+  # marks none default. A workload can override it with an anyscale.com/ingress-class-name
+  # annotation.
   ingressClassName: ""
+
+  # IPv4 address or hostname Anyscale registers in DNS for the Ingresses of your workloads,
+  # your services and the Observability API, instead of the address your ingress controller
+  # publishes on each one's status. Set this if the controller publishes none, or one your users
+  # cannot reach. Applies to every one of them, including one on its own IngressClass, so on a
+  # cluster with several controllers set it only if this address serves them all. The
+  # Observability API's Ingress takes observabilityApi.ingress.className, which defaults to
+  # nginx when the bundled traefik is off. A workload or service can override it with an
+  # anyscale.com/ingress-address annotation, and the Observability API with
+  # observabilityApi.ingress.address.
+  ingressAddress: ""
 
   # Tolerations applied to every pod this chart creates. Each component below can set
   # its own list to replace this one.
@@ -55,6 +68,35 @@ global:
   labels: {}
   annotations: {}
 
+# ── Gateway ─────────────────────────────────────────────────────────────────
+# Route workload dashboards through a Gateway API Gateway instead of Ingresses.
+gateway:
+  # On, name, namespace and address are required.
+  # Set namespace first so the certificate lands before the Gateway needs it.
+  # Changes apply to new clusters; restart running workspaces to pick them up. Upgrade the
+  # Anyscale control plane before setting gateway values.
+  enabled: false
+  # Name of the Gateway the routes attach to.
+  name: ""
+  # Namespace of that Gateway.
+  namespace: ""
+  # IPv4 address or hostname Anyscale registers in DNS for the dashboards.
+  address: ""
+
+# ── Storage ─────────────────────────────────────────────────────────────────
+storage:
+  # A volume shared by the head and every worker of a workspace, mounted at
+  # /mnt/cluster_storage. Each workspace gets its own, kept across stop and start and
+  # deleted with the workspace. Applies to new workspaces only.
+  cluster:
+    enabled: false
+    # Required when enabled. Must support ReadWriteMany, such as Amazon EFS, Google Filestore
+    # or Azure Files, and give the Ray user (uid 1000, gid 100) write access, as EFS does by
+    # default.
+    storageClassName: ""
+    # Requested size of each volume. Some classes ignore it (EFS); others have a minimum.
+    size: 100Gi
+
 # ── Connector ───────────────────────────────────────────────────────────────
 connector:
   # ServiceAccount for the connector.
@@ -70,6 +112,10 @@ connector:
     #   For GKE, iam.gke.io/gcp-service-account set to the email of the service account.
     # If not set, the connector will use the identity of the Kubernetes node.
     annotations: {}
+
+  # Extra ClusterRole rules for the connector, for resources Anyscale manages in this
+  # cluster beyond the defaults. Leave empty unless Anyscale gave you some.
+  extraClusterRoleRules: []
 
   # Tolerations for the connector pod, replacing global.tolerations when set.
   tolerations: []
@@ -153,11 +199,29 @@ vector:
   image:
     registry: ""
     repository: vector_sidecar
-    tag: "0.57.0-0477b52f01d3"
+    tag: "0.57.0-81dce8e325ad"
     pullPolicy: IfNotPresent
 
 # ── Webhook ─────────────────────────────────────────────────────────────────
 webhook:
+  # The Service, in the release namespace, the API server calls the webhook through. A webhook
+  # cert you provide (manageCerts=false) must name <serviceName>.<namespace>.svc; an install
+  # whose cert names the Service before it was renamed keeps it with
+  # serviceName: kuberay-telemetry-injector.
+  #
+  # Upgrading from a release before the rename replaces the webhook configuration
+  # (kuberay-telemetry-injector-<namespace> becomes anyscale-connector-webhook-<namespace>).
+  # With manageCerts=true, creates of RayJobs, workspaces and RayServices are refused for the
+  # few seconds until the new connector pod has issued its cert and set the new
+  # configuration's caBundle. The connector deletes the old configuration when it starts, in
+  # case the upgrade did not (a GitOps sync with pruning off).
+  serviceName: anyscale-connector-webhook
+
+  # Annotations on the webhook configuration. With cert-manager (manageCerts=false), set
+  # cert-manager.io/inject-ca-from: <namespace>/<certificate-name> here so cert-manager injects
+  # the caBundle; an annotation added to the configuration by hand does not survive the rename.
+  annotations: {}
+
   # true = the webhook TLS cert is managed in-cluster; false = you provide certSecretName + caBundle.
   manageCerts: true
 
@@ -179,6 +243,15 @@ webhook:
 
   # Fail, not Ignore: if Anyscale is unreachable, Ignore would admit RayJobs that then
   # never report status. Blocking creation is recoverable; a silent status stall is not.
+  #
+  # The same policy covers the RayService UPDATE hook. A RayService Anyscale created for one
+  # of your Anyscale services carries the label anyscale.com/service-origin=platform and is
+  # changed only through the Anyscale API or console: a change to its spec, labels or
+  # annotations by anyone but the connector is refused, and so is that label on a RayService
+  # Anyscale did not create. Edits of your own RayServices never reach the hook unless they
+  # add that label, so they never wait on Anyscale. Status never reaches the hook. The
+  # KubeRay operator's finalizer writes reach it only on a RayService Anyscale created, and
+  # Anyscale admits them (templates/injector_mutating_webhook.yaml).
   failurePolicy: Fail
 
 # ── Cluster Telemetry Gateway ───────────────────────────────────────────────
@@ -287,6 +360,7 @@ observabilityApi:
   # and proxy behind a per-cloud Ingress at obs-<cloudResourceId>.i.<dynamicHttpsDomain>.
   # Both this and `enabled` above must be on for the console to show telemetry.
   ingress:
+    # With gateway.enabled this becomes an HTTPRoute on the Gateway instead of an Ingress.
     enabled: true
     # Suffix of the per-cloud obs host; the console-visible host is
     # obs-<cloudResourceId>.i.<dynamicHttpsDomain>. Must match the domain the Anyscale
@@ -299,6 +373,10 @@ observabilityApi:
     # IngressClass fronting the host. Empty means the bundled traefik's class when
     # traefik.enabled is on, else nginx.
     className: ""
+    # IPv4 address or hostname Anyscale registers in DNS for this host's Ingress, over
+    # global.ingressAddress. Empty uses global.ingressAddress, else the address on the
+    # Ingress's status. Ignored with gateway.enabled: the HTTPRoute always uses gateway.address.
+    address: ""
     # Authentication gateway fronting the API: verifies the access token for this
     # cloud resource and sets the console session cookie. An empty registry or tag follows
     # global.image.registry and global.image.tag; set one only to pin this image
@@ -315,7 +393,7 @@ observabilityApi:
       image:
         registry: docker.io
         repository: traefik
-        tag: "v3.7.16"
+        tag: "v3.7.18"
         pullPolicy: IfNotPresent
       resources: {}
 
@@ -404,11 +482,13 @@ dcgm-exporter:
 # ── Ingress controller (traefik subchart) ────────────────────────────────────
 # A minimal, quick-setup install of the upstream traefik chart: one replica, cluster-wide RBAC, and
 # traefik's CRDs installed cluster-wide (Helm neither upgrades nor removes them). Not recommended
-# for production; run your own ingress controller there and set observabilityApi.ingress.className
-# to its class. Any upstream traefik value can be set in this block.
+# for production. One ingress controller per cluster: where one that meets the README's contract
+# already runs (the Anyscale operator's bundled traefik, class anyscale-traefik, does), leave this
+# off and set global.ingressClassName and observabilityApi.ingress.className to its class. Any
+# upstream traefik value can be set in this block.
 traefik:
-  # On, it serves the Observability API's Ingress and the workload Ingresses Anyscale creates, and
-  # both ingress classes default to its class, anyscale-connector-traefik.
+  # On, it serves the Observability API's Ingress and the Ingresses Anyscale creates for your
+  # workloads and services, and both ingress classes default to its class, anyscale-connector-traefik.
   enabled: false
   # Fixed names for the controller's resources and IngressClass, whatever the release is called.
   fullnameOverride: anyscale-connector-traefik
@@ -416,9 +496,34 @@ traefik:
     # Never a second default class: Ingresses naming no class stay with the cluster's own controller.
     isDefaultClass: false
   providers:
+    # Only traefik's Ingress NGINX provider runs: Anyscale shifts traffic between service versions
+    # with nginx.ingress.kubernetes.io/canary* annotations, which only it honors. The standard
+    # provider would give every Ingress a second router, and the CRD provider would serve other
+    # apps' IngressRoutes.
+    kubernetesCRD:
+      enabled: false
     kubernetesIngress:
-      # Only Ingresses naming this class; the upstream default also serves classless Ingresses.
+      enabled: false
+    kubernetesIngressNGINX:
+      enabled: true
+      # Selected by name, so renaming the class takes ingressClass.name and this (the chart refuses
+      # to render when they differ). The controller class is our own: no other traefik's class is
+      # ever selected by it.
       ingressClass: anyscale-connector-traefik
+      ingressClassByName: true
+      controllerClass: anyscale.com/connector-traefik
+      # Puts the Service's load-balancer address on each Ingress's status, which Anyscale reads to
+      # register DNS.
+      publishService:
+        enabled: true
+      # Anyscale gates a service it deploys on the service's bearer token with an
+      # nginx.ingress.kubernetes.io/server-snippet (an `if` on the Authorization header that
+      # returns 401). The provider parses a fixed set of directives, not arbitrary nginx
+      # configuration, and skips an Ingress carrying a snippet when this is off. It reads a quoted
+      # operand only up to its first whitespace; the gate the connector applies has none
+      # ("^Bearer\x20<token>$"). An Anyscale operator sending its own Ingresses here needs its
+      # networking.ingress.nginxCompatibleTraefik on.
+      allowSnippetAnnotations: true
   service:
     # Cloud load balancer settings, e.g. service.beta.kubernetes.io/aws-load-balancer-type: nlb.
     annotations: {}

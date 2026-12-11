@@ -1,15 +1,23 @@
-{{- if .Values.webhook.manageCerts }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   # Namespace suffix supports multiple installs in one cluster without collision.
-  name: kuberay-telemetry-injector-{{ .Release.Namespace }}
+  name: anyscale-connector-webhook-{{ .Release.Namespace }}
   labels:
     {{- include "anyscale-connector.labels" . | nindent 4 }}
 rules:
+  {{- if .Values.webhook.manageCerts }}
   # Keeps the webhook caBundle in sync with the rotated cert; list/watch cannot
   # be scoped to a resourceName.
   - apiGroups: ["admissionregistration.k8s.io"]
     resources: ["mutatingwebhookconfigurations"]
     verbs: ["get", "list", "watch", "update"]
-{{- end }}
+  {{- end }}
+  # Removes the webhook configuration a chart before the rename created
+  # (kuberay-telemetry-injector-<namespace>). An upgrade that does not prune, such as a GitOps
+  # sync with pruning off, leaves it behind, and its CA and Service no longer match the
+  # connector's cert, so it would refuse every create.
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["mutatingwebhookconfigurations"]
+    resourceNames: ["kuberay-telemetry-injector-{{ .Release.Namespace }}"]
+    verbs: ["delete"]
