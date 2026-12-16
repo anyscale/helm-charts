@@ -1,0 +1,68 @@
+{{- /*
+Renders nothing: these are the checks on the nvsentinel subchart's values, kept in a file of
+their own so they run whether or not the Cluster Telemetry Gateway is enabled. They read the
+subchart's merged values through .Subcharts, so a module switched on under either global or
+nvsentinel.global is caught.
+*/ -}}
+{{- if .Values.nvsentinel.enabled }}
+{{- if .Values.clusterTelemetry.nvsentinelNamespace }}
+{{- fail "nvsentinel.enabled and clusterTelemetry.nvsentinelNamespace are both set. Two NVSentinel installs write the same node conditions: set nvsentinelNamespace to use the NVSentinel you already run, or enable the subchart, not both." }}
+{{- end }}
+{{- $global := (index .Subcharts "nvsentinel").Values.global }}
+{{- /* Every switch under NVSentinel's global that this install may have on: the monitors it
+runs, and the settings that are not modules. A list of what is allowed, not of what is refused,
+so that a module nobody looked at stays off: the ones that act on a node (quarantine, drain,
+remediation, janitor), the ones that need the datastore this install never creates (the events
+analyzer and exporter mount its config all the same), and whatever a later NVSentinel adds.
+One added on by default fails every render, which is the notice to decide about it. */ -}}
+{{- $allowed := list "gpuHealthMonitor" "syslogHealthMonitor" "nicHealthMonitor" "labeler" "metadataCollector" "dcgm" "tracing" "auditLogging" "platformConnectorAuth" "ipv6" }}
+{{- /* This chart's own global reaches the subchart too. Its labels and annotations are maps of
+the user's choosing, where a key named "enabled" is a label, not a switch. */ -}}
+{{- $notSwitches := list "labels" "annotations" }}
+{{- range $key, $value := $global }}
+{{- if and (kindIs "map" $value) $value.enabled (not (has $key $allowed)) (not (has $key $notSwitches)) }}
+{{- fail (printf "NVSentinel's global.%s is enabled, but the NVSentinel this chart installs is monitoring only: it reports GPU faults and never cordons, drains or reboots a node, and keeps no datastore. It can run %s and nothing else. For more, run your own NVSentinel, turn nvsentinel.enabled off and set clusterTelemetry.nvsentinelNamespace to its namespace." $key (join ", " $allowed)) }}
+{{- end }}
+{{- end }}
+{{- /* Not under global, so not seen above: the platform connector's Deployment form serves
+cluster-wide monitors, none of which this install runs, and takes its TLS certificate from
+cert-manager. */ -}}
+{{- if (((index .Subcharts "nvsentinel").Values.platformConnector).deployment).enabled }}
+{{- fail "nvsentinel.platformConnector.deployment.enabled is true, but the NVSentinel this chart installs runs only per-node monitors, which do not use the platform connector's Deployment, and it would need cert-manager for its certificate. Leave it false, or run your own NVSentinel, turn nvsentinel.enabled off and set clusterTelemetry.nvsentinelNamespace to its namespace." }}
+{{- end }}
+{{- /* The platform connector starts a database writer from global.datastore.provider on its own,
+and the postgresql dependency installs a database: neither goes through a module toggle above. */ -}}
+{{- if ($global.datastore).provider }}
+{{- fail (printf "NVSentinel's global.datastore.provider is %q, but the NVSentinel this chart installs is monitoring only and keeps no datastore. Unset it, or run your own NVSentinel, turn nvsentinel.enabled off and set clusterTelemetry.nvsentinelNamespace to its namespace." ($global.datastore).provider) }}
+{{- end }}
+{{- if ((index .Subcharts "nvsentinel").Values.postgresql).enabled }}
+{{- fail "nvsentinel.postgresql.enabled is true, but the NVSentinel this chart installs is monitoring only and keeps no datastore. Set it to false, or run your own NVSentinel, turn nvsentinel.enabled off and set clusterTelemetry.nvsentinelNamespace to its namespace." }}
+{{- end }}
+{{- /* NVSentinel's own NetworkPolicy selects every pod of its namespace, which as a subchart is
+this release's, and admits only metrics ports: it would cut off the connector's admission
+webhook, the Observability API, the ingress controller and the health event receiver. */ -}}
+{{- if ((index .Subcharts "nvsentinel").Values.networkPolicy).enabled }}
+{{- fail "nvsentinel.networkPolicy.enabled is true, but NVSentinel's NetworkPolicy selects every pod in the release namespace and admits only metrics ports, which cuts off the connector's webhook, the Observability API, the ingress controller and the health event receiver. Leave it false. To restrict who can reach the receiver, set clusterTelemetry.nvsentinelEvents.networkPolicy.enabled=true." }}
+{{- end }}
+{{- /* The health event sink and the gateway's receiver are configured in two places that cannot
+read each other: the subchart's values name the receiver's Service and port as a literal. A sink
+aimed at that Service with no receiver behind it, or at another port, would retry every event
+and then drop it, with nothing but a warning in NVSentinel's own log. A sink aimed anywhere else
+is the user's own and is left alone. */ -}}
+{{- $sink := (index .Subcharts "nvsentinel").Values.platformConnector.grpcSinkConnector }}
+{{- $service := include "anyscale-connector.nvsentinelEvents.serviceName" . }}
+{{- if and $sink.enabled (or (eq $sink.target $service) (hasPrefix (printf "%s:" $service) $sink.target) (hasPrefix (printf "%s." $service) $sink.target)) }}
+{{- if not (include "anyscale-connector.nvsentinelEvents.enabled" .) }}
+{{- fail (printf "NVSentinel is set to send its health events to the Cluster Telemetry Gateway (nvsentinel.platformConnector.grpcSinkConnector.target is %q), but the gateway's receiver is off: clusterTelemetry.enabled or clusterTelemetry.nvsentinelEvents.enabled is false. Set nvsentinel.platformConnector.grpcSinkConnector.enabled=false as well, or turn the receiver back on." $sink.target) }}
+{{- end }}
+{{- /* The receiver refuses a call with no service account token, so a sink sending none would
+have every event turned away. */ -}}
+{{- if not $sink.tokenPath }}
+{{- fail "NVSentinel is set to send its health events to the Cluster Telemetry Gateway without a credential (nvsentinel.platformConnector.grpcSinkConnector.tokenPath is empty), and the gateway's receiver refuses calls that carry none. Restore the chart's default, /var/run/secrets/kubernetes.io/serviceaccount/token." }}
+{{- end }}
+{{- $want := printf "%s:%d" $service (int .Values.clusterTelemetry.nvsentinelEvents.port) }}
+{{- if ne $sink.target $want }}
+{{- fail (printf "NVSentinel is set to send its health events to %q, but the Cluster Telemetry Gateway's receiver is at %q. Set nvsentinel.platformConnector.grpcSinkConnector.target to that, or clusterTelemetry.nvsentinelEvents.port to match." $sink.target $want) }}
+{{- end }}
+{{- end }}
+{{- end }}

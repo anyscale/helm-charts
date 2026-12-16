@@ -1,0 +1,38 @@
+{{- if and (include "anyscale-connector.nvsentinelEvents.enabled" .) .Values.clusterTelemetry.nvsentinelEvents.networkPolicy.enabled }}
+# Lets only NVSentinel's pods reach the health event receiver. The receiver already refuses a
+# call that does not carry NVSentinel's service account token; this keeps everything else from
+# connecting at all, on a cluster whose network plugin enforces NetworkPolicy.
+#
+# It selects the gateway pod and nothing else, unlike NVSentinel's own policy, which selects
+# every pod of its namespace and would cut off the rest of this release. The gateway pod takes
+# no other traffic from inside the cluster: it scrapes and watches, and its probes come from
+# its node, which a NetworkPolicy never blocks.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "anyscale-connector.nvsentinelEvents.serviceName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "anyscale-connector.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "anyscale-connector.clusterTelemetry.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "anyscale-connector.nvsentinel.namespace" . }}
+          {{- if .Values.nvsentinel.enabled }}
+          # The platform connector's pods, which are the ones that send. For an NVSentinel you
+          # installed, the chart does not know their labels and admits its whole namespace.
+          podSelector:
+            matchLabels:
+              {{- include "nvsentinel.selectorLabels" (index .Subcharts "nvsentinel") | nindent 14 }}
+          {{- end }}
+      ports:
+        - protocol: TCP
+          port: nvs-events
+{{- end }}

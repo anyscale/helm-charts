@@ -10,8 +10,8 @@ type: application
 # matchConditions on the webhooks need 1.28; older API servers would drop them and send
 # every write to Anyscale.
 kubeVersion: ">=1.28.0-0"
-version: 0.3.0
-appVersion: "0.3.0"
+version: 0.4.0
+appVersion: "0.4.0"
 dependencies:
   - name: kuberay-operator
     version: "1.7.0"
@@ -25,3 +25,7 @@ dependencies:
     version: "42.1.3"
     repository: "https://traefik.github.io/charts"
     condition: traefik.enabled
+  - name: nvsentinel
+    version: "v1.31.0"
+    repository: "oci://ghcr.io/nvidia"
+    condition: nvsentinel.enabled

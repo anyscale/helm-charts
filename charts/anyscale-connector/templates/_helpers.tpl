@@ -143,6 +143,53 @@ gateway scrape inputs close them.
 {{- end }}
 {{- end }}
 
+{{/* Renders "true" when namespaces are selected by label, and refuses a conflicting config. */}}
+{{- define "anyscale-connector.selectNamespacesByLabel" -}}
+{{- $v := ternary "false" (toString .Values.global.selectNamespacesByLabel) (kindIs "invalid" .Values.global.selectNamespacesByLabel) -}}
+{{- if not (has $v (list "true" "false")) -}}
+{{- fail "global.selectNamespacesByLabel must be true or false" -}}
+{{- end -}}
+{{- if eq $v "true" -}}
+{{- if .Values.global.allowedNamespaces -}}
+{{- fail "global.selectNamespacesByLabel cannot be combined with global.allowedNamespaces" -}}
+{{- end -}}
+{{- $_ := required "global.cloudResourceId is required when global.selectNamespacesByLabel is true" .Values.global.cloudResourceId -}}
+{{- range $k := keys (.Values.global.namespaceSelector | default dict) -}}
+{{- if not (has $k (list "matchLabels" "matchExpressions")) -}}
+{{- fail (printf "global.namespaceSelector has unsupported key %q: use matchLabels and matchExpressions" $k) -}}
+{{- end -}}
+{{- end -}}
+{{- with .Values.global.namespaceSelector -}}
+{{- if not (or .matchLabels .matchExpressions) -}}
+{{- fail "global.namespaceSelector must set matchLabels or matchExpressions: an empty selector matches every namespace; remove it to use the cloud resource ID label" -}}
+{{- end -}}
+{{- $positive := not (empty .matchLabels) -}}
+{{- range .matchExpressions -}}
+{{- if has .operator (list "In" "Exists") -}}
+{{- $positive = true -}}
+{{- end -}}
+{{- end -}}
+{{- if not $positive -}}
+{{- fail "global.namespaceSelector must have at least one of matchLabels, or a matchExpressions entry with operator In or Exists: NotIn and DoesNotExist alone match every namespace without the label" -}}
+{{- end -}}
+{{- end -}}
+true
+{{- else if .Values.global.namespaceSelector -}}
+{{- fail "global.namespaceSelector requires global.selectNamespacesByLabel=true" -}}
+{{- end -}}
+{{- end }}
+
+{{/* Renders "true" unless connector.clusterWideAccess is false. */}}
+{{- define "anyscale-connector.clusterWideAccess" -}}
+{{- $v := ternary "true" (toString .Values.connector.clusterWideAccess) (kindIs "invalid" .Values.connector.clusterWideAccess) -}}
+{{- if not (has $v (list "true" "false")) -}}
+{{- fail "connector.clusterWideAccess must be true or false" -}}
+{{- end -}}
+{{- if eq $v "true" -}}
+true
+{{- end -}}
+{{- end }}
+
 {{- define "anyscale-connector.connector.clusterArgs" -}}
 {{- with include "anyscale-connector.workloadIngressClassName" . }}
 - --default-ingress-class-name={{ . }}
@@ -171,6 +218,11 @@ gateway scrape inputs close them.
 - --cluster-storage-class-name={{ required "storage.cluster.storageClassName is required when storage.cluster.enabled is true, and must be a ReadWriteMany StorageClass" .Values.storage.cluster.storageClassName }}
 - --cluster-storage-size={{ required "storage.cluster.size is required when storage.cluster.enabled is true" .Values.storage.cluster.size }}
 {{- end }}
+{{- with .Values.scheduling }}
+{{- if or .provider .market .accelerators .nodePools }}
+- {{ printf "--scheduling-config=%s" (toJson .) | quote }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{- define "anyscale-connector.connector.telemetryArgs" -}}
@@ -188,6 +240,12 @@ gateway scrape inputs close them.
 - --kube-state-metrics-namespace={{ .Values.clusterTelemetry.kubeStateMetricsNamespace }}
 {{- if .Values.clusterTelemetry.kubeStateMetricsServiceName }}
 - --kube-state-metrics-service-name={{ .Values.clusterTelemetry.kubeStateMetricsServiceName }}
+{{- end }}
+{{- end }}
+{{- with include "anyscale-connector.nvsentinel.namespace" . }}
+- --nvsentinel-namespace={{ . }}
+{{- if $.Values.nvsentinel.enabled }}
+- --nvsentinel-dcgm-endpoint={{ (index $.Subcharts "nvsentinel").Values.global.dcgm.service.endpoint }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -333,6 +391,72 @@ A set value that points elsewhere is honoured; the connector warns at startup if
 {{- .Values.clusterTelemetry.dcgmServiceName -}}
 {{- else if (index .Values "dcgm-exporter").enabled -}}
 {{- include "dcgm-exporter.fullname" (index .Subcharts "dcgm-exporter") -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Where the gateway's NVSentinel scrape points: your own install's namespace, or with the nvsentinel
+subchart enabled this release's, which is where Helm puts a subchart. Never both, which
+nvsentinel_checks.yaml enforces.
+*/}}
+{{- define "anyscale-connector.nvsentinel.namespace" -}}
+{{- if .Values.clusterTelemetry.nvsentinelNamespace -}}
+{{- .Values.clusterTelemetry.nvsentinelNamespace -}}
+{{- else if .Values.nvsentinel.enabled -}}
+{{- .Release.Namespace -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The Service NVSentinel's platform connector sends its health events to. Fixed, not derived from
+the release: the nvsentinel subchart's values name it (platformConnector.grpcSinkConnector.target
+in values.yaml), and a values file cannot call a template. nvsentinel_checks.yaml holds the two
+together.
+*/}}
+{{- define "anyscale-connector.nvsentinelEvents.serviceName" -}}
+anyscale-connector-nvsentinel-events
+{{- end }}
+
+{{/*
+The port the health event receiver listens on inside the gateway pod. Fixed, and apart from
+clusterTelemetry.nvsentinelEvents.port, which is the Service's: the pod's containers share one
+network namespace, where the forwarder, the collector and Vector already hold ports
+(9480-9483, 13133, 13134, 4317, 4318, 8888), so a port chosen in values could land on one of
+them and stop a container from starting. A Service port collides with nothing.
+*/}}
+{{- define "anyscale-connector.nvsentinelEvents.containerPort" -}}
+50051
+{{- end }}
+
+{{/*
+The port the health event receiver serves its own /metrics on inside the gateway pod, fixed
+for the same reason as its listening port. The pod's Vector scrapes it there.
+*/}}
+{{- define "anyscale-connector.nvsentinelEvents.metricsPort" -}}
+2112
+{{- end }}
+
+{{/*
+The one service account the health event receiver takes events from, or empty for any service
+account of NVSentinel's namespace. The subchart's platform connector runs under a name this
+chart can read; for an NVSentinel you installed it is yours to give.
+*/}}
+{{- define "anyscale-connector.nvsentinelEvents.senderServiceAccount" -}}
+{{- if .Values.nvsentinel.enabled -}}
+{{- include "nvsentinel.serviceAccountName" (index .Subcharts "nvsentinel") -}}
+{{- else -}}
+{{- .Values.clusterTelemetry.nvsentinelEvents.senderServiceAccount -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+"true" when the gateway pod runs the NVSentinel health event receiver: the gateway is on, the
+receiver is not switched off, and there is an NVSentinel to receive from (this chart's, or the
+one clusterTelemetry.nvsentinelNamespace names).
+*/}}
+{{- define "anyscale-connector.nvsentinelEvents.enabled" -}}
+{{- if and .Values.clusterTelemetry.enabled .Values.clusterTelemetry.nvsentinelEvents.enabled (include "anyscale-connector.nvsentinel.namespace" .) -}}
+true
 {{- end -}}
 {{- end }}
 

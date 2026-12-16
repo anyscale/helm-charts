@@ -194,7 +194,7 @@ spec:
             - name: ANYSCALE_ENABLE_VALIDATION_CHECK
               value: "0"
             - name: GODEBUG
-              value: "tlsmlkem=0,multipathtcp=0"
+              value: "multipathtcp=0"
           {{- with .Values.observabilityApi.ingress.authGateway.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
