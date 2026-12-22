@@ -1,6 +1,7 @@
 {{- if .Values.clusterTelemetry.enabled }}
 # RBAC for the Cluster Telemetry Gateway, bound to the gateway's own ServiceAccount so these
-# grants stay off the connector's identity. Every grant here is read-only and driven by the
+# grants stay off the connector's identity. Every grant here is read-only (but for the
+# TokenReview the NVSentinel health event receiver needs, below) and driven by the
 # values that enable it, so collection can only reach what this chart grants -- and you can
 # read exactly that from these rules.
 #
@@ -8,7 +9,8 @@
 # event watch scope, workload pods live outside this namespace, and node metrics are
 # irreducibly cluster-scoped.
 # kube-state-metrics holds its own cluster-wide read, so scraping it needs only a namespaced
-# Role like dcgm's.
+# Role like dcgm's. NVSentinel has no Service: its scrape discovers pods, which the
+# cluster-scoped pods read below already covers, so it adds no grant.
 {{- $dcgmNamespace := include "anyscale-connector.dcgm.namespace" . }}
 {{- if $dcgmNamespace }}
 ---
@@ -81,6 +83,9 @@ subjects:
 #   nodes  -- kubelet/cAdvisor metrics are only addressable cluster-wide.
 #   pods   -- an event names a pod in any namespace, and the collector reads that pod's
 #             Anyscale labels to file the event under the right cluster.
+# And, only while the NVSentinel health event receiver runs, one that is not a read of cluster
+# state: creating a TokenReview, which asks the API server whose token a caller presented. It
+# is how the receiver tells NVSentinel's sender from any other pod.
 # The name is namespace-suffixed so two releases in different namespaces don't collide.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -103,6 +108,11 @@ rules:
     verbs: [get, list, watch]
   - nonResourceURLs: ["/metrics", "/metrics/cadvisor"]
     verbs: [get]
+  {{- if include "anyscale-connector.nvsentinelEvents.enabled" . }}
+  - apiGroups: ["authentication.k8s.io"]
+    resources: [tokenreviews]
+    verbs: [create]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

@@ -50,6 +50,236 @@
       }
     },
     "storage": { "type": "object" },
+    "scheduling": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "enum": ["", "generic"]
+        },
+        "market": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "spot": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "nodeSelector": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "affinity": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "key",
+                      "operator"
+                    ],
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "operator": {
+                        "enum": [
+                          "In",
+                          "NotIn",
+                          "Exists",
+                          "DoesNotExist"
+                        ]
+                      },
+                      "values": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "tolerations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "key"
+                    ],
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "operator": {
+                        "enum": [
+                          "",
+                          "Equal",
+                          "Exists"
+                        ]
+                      },
+                      "value": {
+                        "type": "string"
+                      },
+                      "effect": {
+                        "enum": [
+                          "",
+                          "NoSchedule",
+                          "PreferNoSchedule",
+                          "NoExecute"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            "onDemand": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "nodeSelector": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "affinity": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "key",
+                      "operator"
+                    ],
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "operator": {
+                        "enum": [
+                          "In",
+                          "NotIn",
+                          "Exists",
+                          "DoesNotExist"
+                        ]
+                      },
+                      "values": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "tolerations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "key"
+                    ],
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "operator": {
+                        "enum": [
+                          "",
+                          "Equal",
+                          "Exists"
+                        ]
+                      },
+                      "value": {
+                        "type": "string"
+                      },
+                      "effect": {
+                        "enum": [
+                          "",
+                          "NoSchedule",
+                          "PreferNoSchedule",
+                          "NoExecute"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "accelerators": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "nodeSelectorKey": {
+              "type": "string"
+            },
+            "additional": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "nodePools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "selector"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "selector": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "string" } },
+              "taints": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["key", "effect"],
+                  "properties": {
+                    "key": { "type": "string", "minLength": 1 },
+                    "value": { "type": "string" },
+                    "effect": { "enum": ["NoSchedule", "PreferNoSchedule", "NoExecute"] }
+                  }
+                }
+              },
+              "accelerator": { "type": "string" },
+              "acceleratorResource": { "type": "string" },
+              "arch": { "enum": ["", "amd64", "arm64"] },
+              "spot": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "selector": { "type": "object", "additionalProperties": { "type": "string" } }
+              }
+            },
+              "onDemand": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "selector": { "type": "object", "additionalProperties": { "type": "string" } }
+              }
+            }
+            }
+          }
+        }
+      }
+    },
     "connector": { "type": "object" },
     "forwarder": { "type": "object" },
     "vector": { "type": "object" },
@@ -66,7 +296,8 @@
     },
     "kuberay-operator": { "type": "object" },
     "dcgm-exporter": { "type": "object" },
-    "traefik": { "type": "object" }
+    "traefik": { "type": "object" },
+    "nvsentinel": { "type": "object" }
   },
   "additionalProperties": false,
   "required": ["global"]

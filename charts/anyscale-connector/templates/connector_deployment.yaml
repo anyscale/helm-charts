@@ -52,6 +52,9 @@ spec:
             - --mutating-webhook-config-name=anyscale-connector-webhook-{{ .Release.Namespace }}
             - --cert-secret-name=anyscale-connector-webhook-certs
             - --manage-certs={{ .Values.webhook.manageCerts }}
+            {{- if not (include "anyscale-connector.clusterWideAccess" .) }}
+            - --cluster-wide-access=false
+            {{- end }}
             {{- with include "anyscale-connector.connector.clusterArgs" . | trim }}
             {{- . | nindent 12 }}
             {{- end }}

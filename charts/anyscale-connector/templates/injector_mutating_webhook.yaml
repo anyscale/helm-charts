@@ -17,8 +17,9 @@ webhooks:
   # is sent so that a direct edit of a RayService Anyscale manages can be refused; it fails
   # like CREATE, since a blocked edit is recoverable and an admitted stray edit of a
   # platform-rendered CR is not. The RayService CREATE and UPDATE matchConditions below keep
-  # Anyscale's own writes out, and the UPDATE ones keep out finalizer-only writes and edits
-  # of a RayService that is not Anyscale's, unless they add its label.
+  # Anyscale's own writes out, and the UPDATE ones keep out finalizer-only writes, changes to
+  # labels and annotations that are not Anyscale's, and edits of a RayService that is not
+  # Anyscale's, unless they add its label.
   #
   # The RayCluster UPDATE only tells Anyscale that a scheduler-governed cluster's worker
   # groups changed, so it can ask for capacity right away. Nothing is mutated or refused on
@@ -59,14 +60,26 @@ webhooks:
   {{- $isGovernedNow := include $metaEqOn (dict "obj" "object" "field" "labels" "key" "anyscale.com/anyscale-scheduler" "value" "true") }}
   {{- $notPlatform   := include "anyscale-connector.cel.notPlatform" $ }}
   {{- $workerGroupsChanged := include "anyscale-connector.cel.changed" (dict "sel" "spec.workerGroupSpecs" "empty" "[]") }}
-  {{- $ownFieldsChanged := join " || " (list
-        (include "anyscale-connector.cel.changed" (dict "sel" "spec"                 "empty" "{}"))
-        (include "anyscale-connector.cel.changed" (dict "sel" "metadata.labels"      "empty" "{}"))
-        (include "anyscale-connector.cel.changed" (dict "sel" "metadata.annotations" "empty" "{}"))) }}
+  {{- /* The spec changed, or a label or annotation under anyscale.com/ or a subdomain of it
+        was added, changed or removed. Anyscale's check of the key is this same string test.
+        A map's keys are walked only when the map changed, to stay under the cost limit. */}}
+  {{- $isAnyscaleKey := "(k.startsWith('anyscale.com/') || k.contains('.anyscale.com/'))" }}
+  {{- $guardedFieldsChanged := list (include "anyscale-connector.cel.changed" (dict "sel" "spec" "empty" "{}")) }}
+  {{- range $field := list "labels" "annotations" }}
+  {{- $new := printf "object.metadata.%s" $field }}
+  {{- $old := printf "oldObject.metadata.%s" $field }}
+  {{- $guardedFieldsChanged = append $guardedFieldsChanged (printf "(%s && ((has(%s) ? %s : {}).exists(k, %s && !(has(%s) && k in %s && %s[k] == %s[k])) || (has(%s) ? %s : {}).exists(k, %s && !(has(%s) && k in %s))))"
+        (include "anyscale-connector.cel.changed" (dict "sel" (printf "metadata.%s" $field) "empty" "{}"))
+        $new $new $isAnyscaleKey $old $old $old $new
+        $old $old $isAnyscaleKey $new $new) }}
+  {{- end }}
+  {{- $guardedFieldsChanged = join " || " $guardedFieldsChanged }}
 
+  {{- $byLabel := include "anyscale-connector.selectNamespacesByLabel" . }}
   {{- /* Each webhook is named <resource>.<operation>.connector.anyscale.com: one per (resource, operation). */}}
   {{- range $hook := $hooks }}
-  - name: {{ printf "%s.%s.connector.anyscale.com" $hook.resource (lower $hook.operation) }}
+  {{- range $variant := ternary (list "release" "labelled") (list "release") (eq $byLabel "true") }}
+  - name: {{ if eq $variant "labelled" }}{{ printf "%s-labelled.%s.connector.anyscale.com" $hook.resource (lower $hook.operation) }}{{ else }}{{ printf "%s.%s.connector.anyscale.com" $hook.resource (lower $hook.operation) }}{{ end }}
     admissionReviewVersions: ["v1"]
     # The webhook records the workload with Anyscale as a side effect of admission,
     # except on dry-run, which the connector short-circuits without calling Anyscale.
@@ -93,9 +106,32 @@ webhooks:
         resources: ["{{ $hook.resource }}"]
         operations: ["{{ $hook.operation }}"]
         scope: Namespaced
-    # Only intercept workloads in global.allowedNamespaces; defaults to the connector's own
-    # namespace when unset.
+    # Fixed list: global.allowedNamespaces, or the connector's own namespace when unset.
+    # With global.selectNamespacesByLabel: namespaces labelled with the cloud resource ID.
     namespaceSelector:
+      {{- /* global.namespaceSelector replaces the fixed label; the release-namespace exclusion stays. */}}
+      {{- if and (eq $variant "labelled") $.Values.global.namespaceSelector }}
+      {{- with $.Values.global.namespaceSelector.matchLabels }}
+      matchLabels:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      matchExpressions:
+        {{- with $.Values.global.namespaceSelector.matchExpressions }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - {{ $.Release.Namespace }}
+      {{- else if eq $variant "labelled" }}
+      matchLabels:
+        anyscale.com/cloud-resource-id: {{ $.Values.global.cloudResourceId | quote }}
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - {{ $.Release.Namespace }}
+      {{- else }}
       matchExpressions:
         - key: kubernetes.io/metadata.name
           operator: In
@@ -107,6 +143,7 @@ webhooks:
             {{- else }}
             - {{ $.Release.Namespace }}
             {{- end }}
+      {{- end }}
     # Requires Kubernetes >= 1.28, the supported floor: on older clusters matchConditions
     # are ignored and a RayCluster without the workspace annotation is rejected rather
     # than left alone. The CEL comes from _cel.tpl, which checks both `object` (null on
@@ -151,17 +188,22 @@ webhooks:
         expression: {{ $notPlatform | quote }}
       {{- end }}
       {{- if eq $hook.operation "UPDATE" }}
-      # Only an edit of what Anyscale authored: spec, labels, annotations. A finalizer-only
-      # write stays out: the KubeRay operator's (1.6.2 and later put ray.io/rayservice-finalizer
-      # on every RayService; nothing earlier writes this object), the garbage collector's
-      # after a cascading delete, so with failurePolicy Fail an unreachable Anyscale cannot
-      # stall a deletion. The operator re-sends the object in its own types' shape, which can
+      # Only an edit of what Anyscale guards: the spec, and any label or annotation under
+      # anyscale.com/ or a subdomain of it, added, changed or removed. Other labels and
+      # annotations are yours: a write touching only those, with the spec as stored, stays
+      # out. A finalizer-only write stays out: the KubeRay operator's (1.6.2 and later put
+      # ray.io/rayservice-finalizer on every RayService; nothing earlier writes this object),
+      # the garbage collector's after a cascading delete, so with failurePolicy Fail an
+      # unreachable Anyscale cannot stall a deletion. The operator re-sends the object in its own types' shape, which can
       # differ from what is stored; such a write is selected and Anyscale admits it as
       # changing nothing. Status goes to the subresource and never arrives. Compared field by
       # field: a mutating webhook runs before the API server bumps metadata.generation, so
-      # generation is no spec-changed signal here.
-      - name: spec-labels-or-annotations-changed
-        expression: {{ $ownFieldsChanged | quote }}
+      # generation is no spec-changed signal here. Under failurePolicy Fail an evaluation error
+      # refuses the write, so maps are read behind has() and indexed after `in`, and a map's keys
+      # are walked only when the map changed: walking thousands of unchanged annotations on
+      # every write would exceed the API server's per-expression cost limit.
+      - name: spec-or-anyscale-labels-or-annotations-changed
+        expression: {{ $guardedFieldsChanged | quote }}
       # Only a RayService that is Anyscale's before or after the write, so stripping the label
       # and claiming it are both sent. Your own RayServices' edits are admitted untouched, so
       # they are never sent and never wait on Anyscale: with Anyscale unreachable this hook
@@ -178,4 +220,5 @@ webhooks:
       - name: has-embedded-raycluster
         expression: {{ include "anyscale-connector.cel.hasSpec" "rayClusterSpec" | quote }}
     {{- end }}
+  {{- end }}
   {{- end }}

@@ -172,6 +172,46 @@ spec:
             - name: anyscale-token
               mountPath: /var/run/secrets/anyscale
               readOnly: true
+        {{- if include "anyscale-connector.nvsentinelEvents.enabled" . }}
+        # Receives the health events NVSentinel's platform connector forwards (its gRPC sink) and
+        # writes each to your cloud's logs in Anyscale, through the forwarder above. The
+        # connector's image in a mode that runs nothing else. It accepts a call only when it
+        # carries the service account token of NVSentinel's platform connector, and its one use
+        # of this pod's service account is asking the API server to validate that token.
+        - name: nvsentinel-events
+          image: {{ include "anyscale-connector.image" (dict "image" .Values.connector.image "fallbackRegistry" .Values.global.image.registry "fallbackTag" .Values.global.image.tag "tagError" "global.image.tag is required (or set connector.image.tag)") }}
+          imagePullPolicy: {{ .Values.connector.image.pullPolicy }}
+          args:
+            - --nvsentinel-events-receiver
+            - --cloud-resource-id={{ .Values.global.cloudResourceId }}
+            - --nvsentinel-events-port={{ include "anyscale-connector.nvsentinelEvents.containerPort" . }}
+            - --metrics-server-port={{ include "anyscale-connector.nvsentinelEvents.metricsPort" . }}
+            - --nvsentinel-events-sender-namespace={{ include "anyscale-connector.nvsentinel.namespace" . }}
+            {{- with include "anyscale-connector.nvsentinelEvents.senderServiceAccount" . }}
+            - --nvsentinel-events-sender-service-account={{ . }}
+            {{- end }}
+          ports:
+            - name: nvs-events
+              containerPort: {{ include "anyscale-connector.nvsentinelEvents.containerPort" . }}
+              protocol: TCP
+          # The port answers as soon as the receiver listens. A push that fails later is
+          # reported to NVSentinel, which sends the events again, so it is not a reason to
+          # take the container out of service: out of service, NVSentinel would get a refused
+          # connection and retry just the same. What tells a failing receiver from a working
+          # one is its outcome counters, which the pod's Vector sends to Anyscale.
+          readinessProbe:
+            tcpSocket: { port: nvs-events }
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: nvs-events }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          {{- with .Values.clusterTelemetry.nvsentinelEvents.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- end }}
       volumes:
         # Collector config + forwarder egress host, delivered by Anyscale after install
         # (optional so the pod still schedules); the validate init container holds the

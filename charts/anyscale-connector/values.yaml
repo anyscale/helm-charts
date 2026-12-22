@@ -21,7 +21,7 @@ global:
   image:
     registry: us-docker.pkg.dev/anyscale-artifacts/public
     # Anyscale release tag. Required.
-    tag: "ci-828e0cb07dd0c4c9616ae9c17c8864f148657c48"
+    tag: "ci-dfbbeb3318badbf8c73cc1c58220e5d6367c0b7e"
 
   # Every component egresses to one host, derived as <cloudId>.<controlPlaneDomain>:443
   # with the cloud id lowercased and underscores turned to hyphens. Run `helm template`
@@ -34,6 +34,15 @@ global:
 
   # Namespaces where RayJobs are tracked by Anyscale
   allowedNamespaces: []
+
+  # Handle workloads in every namespace labelled anyscale.com/cloud-resource-id: <this cloud
+  # resource ID>, instead of a fixed list. Cannot be combined with allowedNamespaces. A
+  # namespace must also be in the cloud resource's allowed namespaces in Anyscale.
+  selectNamespacesByLabel: false
+
+  # With selectNamespacesByLabel, a Kubernetes label selector (matchLabels, matchExpressions)
+  # that replaces the cloud resource ID label above. It only picks where the webhook applies.
+  namespaceSelector: {}
 
   # IngressClass for the Ingresses Anyscale creates for your workloads and services; its
   # controller must meet the contract in the README. Empty uses the bundled traefik's class
@@ -97,6 +106,62 @@ storage:
     # Requested size of each volume. Some classes ignore it (EFS); others have a minimum.
     size: 100Gi
 
+# ── Scheduling ──────────────────────────────────────────────────────────────
+# How Anyscale places the pods of jobs it compiles for this cluster: spot or on-demand
+# capacity, and the GPU type. Leave it unset and pods are placed by resources, architecture
+# and zone only: a job that asks for spot capacity is refused.
+#
+# Say how your nodes are labelled. This example is an EKS cluster with managed node groups:
+#
+#   scheduling:
+#     market:
+#       spot:
+#         nodeSelector: {eks.amazonaws.com/capacityType: SPOT}
+#       onDemand:
+#         nodeSelector: {eks.amazonaws.com/capacityType: ON_DEMAND}
+#     accelerators:
+#       nodeSelectorKey: nvidia.com/gpu.product    # written by NVIDIA GPU feature discovery
+#       additional:                                  # Ray GPU name -> node label value(s)
+#         L4: [NVIDIA-L4]
+#         A10G: [NVIDIA-A10G]
+#
+# A job that asks for spot on a cluster with no spot rule, or for a GPU type with no label
+# value, is refused with the reason. Pods with no GPU are kept off nodes that carry the GPU
+# label. Provider-specific defaults are not available yet; `provider` accepts only generic.
+scheduling:
+  provider: ""
+  # The rule for a market. Give the whole rule: it replaces the default for that market, which
+  # for on-demand tolerates the node.anyscale.com/capacity-type=ON_DEMAND taint.
+  market: {}
+  #   spot:
+  #     nodeSelector: {pool.example.com/capacity: preemptible}
+  #     affinity:                    # node affinity match expressions
+  #       - {key: topology.kubernetes.io/zone, operator: In, values: [us-east-1a]}
+  #     tolerations:
+  #       - {key: pool.example.com/preemptible, operator: Exists, effect: NoSchedule}
+  #   onDemand:
+  #     nodeSelector: {pool.example.com/capacity: on-demand}
+  accelerators: {}
+  # Named groups of nodes, for a cluster whose layout one rule can't describe. A job goes to a
+  # pool that fits its resources, architecture, market and GPU type, with the pool's selector
+  # added and its taints tolerated. The pool wins over the market and accelerator rules above;
+  # the rules still add their tolerations. A job no pool fits is placed by those rules.
+  nodePools: []
+  #   - name: gpu-l4                 # unique
+  #     selector:                    # labels that pin a pod to this pool
+  #       pool.example.com/name: gpu-l4
+  #     taints:                      # tolerated by pods placed here
+  #       - {key: pool.example.com/gpu, value: l4, effect: NoSchedule}
+  #     accelerator: L4              # the pool's GPU type in Ray's naming; omit for CPU pools
+  #     acceleratorResource: nvidia.com/gpu   # omit for the default
+  #     arch: amd64                  # amd64 or arm64; omit if unknown
+  #     # The capacity the pool offers. A pool that names neither is on-demand only. In a pool
+  #     # that offers both, each one's selector tells them apart.
+  #     spot:
+  #       selector: {pool.example.com/capacity: spot}
+  #     onDemand:
+  #       selector: {pool.example.com/capacity: on-demand}
+
 # ── Connector ───────────────────────────────────────────────────────────────
 connector:
   # ServiceAccount for the connector.
@@ -113,8 +178,29 @@ connector:
     # If not set, the connector will use the identity of the Kubernetes node.
     annotations: {}
 
+  # Grant the connector its workload permissions cluster-wide. Set false to create a
+  # RoleBinding to the anyscale-connector-workloads-<namespace> ClusterRole in each workload
+  # namespace yourself (see the README); the chart binds the connector's own namespace,
+  # allowedNamespaces and gateway.namespace. RoleBinding to create in each workload namespace:
+  #
+  #   apiVersion: rbac.authorization.k8s.io/v1
+  #   kind: RoleBinding
+  #   metadata:
+  #     name: anyscale-connector-workloads-<connector namespace>
+  #     namespace: <workload namespace>
+  #   roleRef:
+  #     apiGroup: rbac.authorization.k8s.io
+  #     kind: ClusterRole
+  #     name: anyscale-connector-workloads-<connector namespace>
+  #   subjects:
+  #     - kind: ServiceAccount
+  #       name: anyscale-connector
+  #       namespace: <connector namespace>
+  clusterWideAccess: true
+
   # Extra ClusterRole rules for the connector, for resources Anyscale manages in this
-  # cluster beyond the defaults. Leave empty unless Anyscale gave you some.
+  # cluster beyond the defaults. Leave empty unless Anyscale gave you some. With
+  # clusterWideAccess=false, rules for cluster-scoped resources here do not take effect.
   extraClusterRoleRules: []
 
   # Tolerations for the connector pod, replacing global.tolerations when set.
@@ -199,7 +285,7 @@ vector:
   image:
     registry: ""
     repository: vector_sidecar
-    tag: "0.57.0-81dce8e325ad"
+    tag: "0.57.0-8a64dfb016cd"
     pullPolicy: IfNotPresent
 
 # ── Webhook ─────────────────────────────────────────────────────────────────
@@ -246,12 +332,15 @@ webhook:
   #
   # The same policy covers the RayService UPDATE hook. A RayService Anyscale created for one
   # of your Anyscale services carries the label anyscale.com/service-origin=platform and is
-  # changed only through the Anyscale API or console: a change to its spec, labels or
-  # annotations by anyone but the connector is refused, and so is that label on a RayService
-  # Anyscale did not create. Edits of your own RayServices never reach the hook unless they
-  # add that label, so they never wait on Anyscale. Status never reaches the hook. The
-  # KubeRay operator's finalizer writes reach it only on a RayService Anyscale created, and
-  # Anyscale admits them (templates/injector_mutating_webhook.yaml).
+  # changed only through the Anyscale API or console: a change to its spec, or to a label or
+  # annotation under anyscale.com/ or a subdomain of it, by anyone but the connector is
+  # refused, and so is that label on a RayService Anyscale did not create. The anyscale.com
+  # annotations you set as inputs (anyscale.com/ingress-class-name, for one) reach the hook
+  # and are admitted. Its other labels and annotations are yours to change: such a write is
+  # admitted, and reaches the hook only when it also re-sends the spec in a different form. Edits of your own RayServices never
+  # reach the hook unless they add that label, so they never wait on Anyscale. Status never
+  # reaches the hook. The KubeRay operator's finalizer writes reach it only on a RayService
+  # Anyscale created, and Anyscale admits them (templates/injector_mutating_webhook.yaml).
   failurePolicy: Fail
 
 # ── Cluster Telemetry Gateway ───────────────────────────────────────────────
@@ -291,6 +380,62 @@ clusterTelemetry:
 
   # Name of your kube-state-metrics Service, matched exactly. Empty means "kube-state-metrics".
   kubeStateMetricsServiceName: ""
+
+  # Namespace of an NVSentinel you already run, for GPU fault metrics. Empty disables that
+  # scrape, unless the nvsentinel subchart below is enabled: then the gateway scrapes that
+  # install, and this must stay empty. The node conditions NVSentinel sets reach Anyscale through
+  # kube-state-metrics, so set kubeStateMetricsNamespace above as well.
+  #
+  # NVSentinel is one per cluster. When several releases of this chart share the cluster, each
+  # one pointed at it collects the same metrics, for every GPU node, and its health events
+  # reach only the release its sink is aimed at. See "More than one release of this chart in a
+  # cluster" in the README.
+  nvsentinelNamespace: ""
+
+  # Health events from NVSentinel: every GPU fault and recovery it reports, with the detail a
+  # node condition loses when the next one overwrites it (error code, GPU, message, recommended
+  # action). A receiver container in the gateway pod takes them from NVSentinel's platform
+  # connector and writes each as a log line to your cloud's logs in Anyscale, in a stream of
+  # its own ({nvsentinel_health_events="true"}), apart from your application logs.
+  #
+  # They are stored whether or not log aggregation is enabled for the cloud, and each line
+  # names the node and carries the node metadata NVSentinel attaches (instance type, driver
+  # and CUDA versions, cloud instance ID). Set enabled to false if no log lines about your
+  # nodes should be kept in Anyscale; the metrics and node conditions do not need it.
+  #
+  # The receiver runs only when there is an NVSentinel to receive from: the nvsentinel subchart
+  # below, which is set up to send to it, or the install nvsentinelNamespace names, which you
+  # point at it yourself (see README.md).
+  nvsentinelEvents:
+    enabled: true
+
+    # Port of the receiver's Service, anyscale-connector-nvsentinel-events. Changing it means
+    # changing nvsentinel.platformConnector.grpcSinkConnector.target below to match. The port
+    # the receiver listens on inside the gateway pod is fixed and not this one, so no value
+    # here can collide with a port another container of that pod holds.
+    port: 50051
+
+    # The receiver takes events only from NVSentinel: each call must carry the Kubernetes
+    # service account token of NVSentinel's platform connector, which the receiver has the API
+    # server validate. With the nvsentinel subchart the service account is known and this is
+    # ignored. With your own NVSentinel (nvsentinelNamespace), any service account of that
+    # namespace is accepted unless you name the platform connector's here.
+    senderServiceAccount: ""
+
+    # Also restrict the receiver at the network level: a NetworkPolicy on the gateway pod that
+    # admits only NVSentinel's pods, and only to the receiver's port. It needs a network plugin
+    # that enforces NetworkPolicy, and it is the gateway pod's only one, so nothing else inside
+    # the cluster can connect to that pod once it is on. Nothing in this chart does. If you
+    # scrape the gateway pod yourself, admit your scraper in a policy of your own.
+    networkPolicy:
+      enabled: false
+
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
 
   # Tolerations for the gateway pod, replacing global.tolerations when set.
   tolerations: []
@@ -393,7 +538,7 @@ observabilityApi:
       image:
         registry: docker.io
         repository: traefik
-        tag: "v3.7.18"
+        tag: "v3.7.22"
         pullPolicy: IfNotPresent
       resources: {}
 
@@ -434,7 +579,7 @@ observabilityApi:
     pullPolicy: Always
 
 # ── Optional subcharts ──────────────────────────────────────────────────────
-# Both off: enable one only on a cluster that does not already run it (see README.md). Each block
+# All off: enable one only on a cluster that does not already run it (see README.md). Each block
 # is that subchart's own values file. The subcharts read their own tolerations, labels and
 # annotations, not the global ones, so set theirs here.
 
@@ -478,6 +623,133 @@ dcgm-exporter:
     - key: nvidia.com/gpu
       operator: Exists
       effect: NoSchedule
+
+# NVIDIA NVSentinel, which detects GPU faults and reports them as node conditions and metrics.
+# Monitoring only: this install never cordons, drains or reboots a node. It runs NVSentinel's
+# GPU and kernel-log health monitors, labeler and metadata collector, and the NIC health monitor
+# if turned on. The chart refuses to render with any other NVSentinel module or a datastore on.
+# Run your own NVSentinel for those and set clusterTelemetry.nvsentinelNamespace instead.
+#
+# Requires the NVIDIA GPU Operator running with dcgm.enabled=true, and a release namespace that
+# allows privileged pods (NVSentinel reads GPU state and the kernel log from the host). See
+# README.md before enabling.
+#
+# Turning this off again, or uninstalling, leaves the conditions NVSentinel wrote on your nodes,
+# faults included; README.md ("Turning it off") has the command that removes them.
+nvsentinel:
+  enabled: false
+
+  # A PodMonitor needs the Prometheus Operator CRDs; the gateway scrapes the pods directly.
+  podMonitor:
+    enabled: false
+
+  # NVSentinel's NetworkPolicy selects every pod in its namespace and admits only its metrics
+  # ports. As a subchart that namespace is this release's, so the policy would cut off the
+  # connector's webhook, the Observability API, the ingress controller and the receiver its own
+  # health events go to. The chart refuses to render with it on. To restrict who reaches the
+  # receiver, use clusterTelemetry.nvsentinelEvents.networkPolicy above.
+  networkPolicy:
+    enabled: false
+
+  # Where the GPU Operator's DCGM Service is, if not in the gpu-operator namespace:
+  #
+  # global:
+  #   dcgm:
+  #     service:
+  #       endpoint: "nvidia-dcgm.<namespace>.svc"
+
+  # Each NVSentinel component below sets its own image tag and tolerations because the top-level
+  # global block of this file reaches the subchart and wins there: left to follow it, NVSentinel
+  # would pull its images under global.image.tag, an Anyscale release tag, and lose its default
+  # of tolerating every taint. A non-empty global.tolerations still replaces these lists, so it
+  # must then include your GPU nodes' taints. The tags are the NVSentinel version pinned in
+  # Chart.yaml; README.md has the images to copy when pulling from a mirror.
+  platformConnector:
+    image:
+      tag: "v1.31.0"
+    tolerations:
+      - operator: Exists
+    # GPU nodes only. Upstream runs this agent on every node, but the only monitors this install
+    # runs publish to it from GPU nodes, so elsewhere it would reserve CPU and memory for
+    # nothing. The label is set by the GPU Operator, which this install needs anyway; GPU
+    # Feature Discovery on its own does not set it. Swap in your own if your GPU nodes carry a
+    # different one.
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: nvidia.com/gpu.present
+                  operator: In
+                  values: ["true"]
+    # Counts every health event as health_events_total, which the gateway collects.
+    promConnector:
+      enabled: true
+    # Sends every health event to the receiver in the Cluster Telemetry Gateway pod, which
+    # writes it to your cloud's logs in Anyscale (clusterTelemetry.nvsentinelEvents above). The
+    # target is the Service this chart creates, at that receiver's port. Set enabled to false if
+    # you turn the gateway or its receiver off; the chart refuses to render otherwise, as the
+    # events would have nowhere to go.
+    grpcSinkConnector:
+      enabled: true
+      target: "anyscale-connector-nvsentinel-events:50051"
+      # The credential the receiver requires: the platform connector's own service account
+      # token, sent with every call. The chart refuses to render the sink without it, as the
+      # receiver would turn every event away. If you aim the sink at a server of your own
+      # instead, clear this unless that server expects the token.
+      tokenPath: "/var/run/secrets/kubernetes.io/serviceaccount/token"
+      # How often a batch is sent again after a failure before it is dropped. Attempts are at
+      # most 3 seconds apart, so 40 covers about two minutes: long enough for the gateway pod
+      # to restart. NVSentinel's own default of 3 gives up within seconds.
+      maxRetries: 40
+
+  gpu-health-monitor:
+    image:
+      tag: "v1.31.0"
+    tolerations:
+      - operator: Exists
+
+  syslog-health-monitor:
+    image:
+      tag: "v1.31.0"
+    tolerations:
+      - operator: Exists
+
+  # NVSentinel's NIC health monitor (InfiniBand and Ethernet/RoCE link state and error
+  # counters) is off, as it is upstream. Turn it on with
+  # nvsentinel.global.nicHealthMonitor.enabled=true. This block only gives it the image tag and
+  # tolerations the monitors above have. The gateway collects its metrics, and its health
+  # events take the same path to your cloud's logs.
+  nic-health-monitor:
+    image:
+      tag: "v1.31.0"
+    tolerations:
+      - operator: Exists
+
+  metadata-collector:
+    image:
+      tag: "v1.31.0"
+    tolerations:
+      - operator: Exists
+    # The image declares a minimum CUDA version newer than many installed drivers support (it
+    # asks for 13.4; driver 550 offers 12.4), and the NVIDIA container runtime then refuses to
+    # start the container. The collector only reads GPU inventory, which older drivers serve, so
+    # the check is skipped.
+    extraEnv:
+      - name: NVIDIA_DISABLE_REQUIRE
+        value: "true"
+    # Off: the mapper annotates every GPU pod in the cluster with the devices it holds, which
+    # only NVSentinel's partial drains read, and this install never drains.
+    podMapper:
+      enabled: false
+
+  labeler:
+    image:
+      tag: "v1.31.0"
+    # true when the NVIDIA driver is installed on the node image rather than by the GPU Operator
+    # (the operator's driver.enabled=false, usual on EKS and AKS GPU images). NVSentinel otherwise
+    # looks for the operator's driver pod and, finding none, runs no monitor on the node.
+    assumeDriverInstalled: false
 
 # ── Ingress controller (traefik subchart) ────────────────────────────────────
 # A minimal, quick-setup install of the upstream traefik chart: one replica, cluster-wide RBAC, and

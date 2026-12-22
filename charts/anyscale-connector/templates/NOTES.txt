@@ -12,5 +12,22 @@ release, including patch releases, so pin an exact --version.
 Outbound endpoint to allowlist; every component dials it:
   {{ include "anyscale-connector.controlPlaneHost" . }}
 
+{{ if .Values.nvsentinel.enabled -}}
+NVSentinel is installed for GPU fault detection, monitoring only. It needs the NVIDIA GPU
+Operator running with dcgm.enabled=true; without that it reports nothing and fails nothing.
+Check that the DCGM Service exists and that the NVSentinel DaemonSets have pods on your GPU
+nodes:
+  kubectl get service --all-namespaces --field-selector metadata.name=nvidia-dcgm
+  kubectl get daemonsets --namespace {{ .Release.Namespace }}
+
+{{ end -}}
+{{ if and (include "anyscale-connector.nvsentinelEvents.enabled" .) .Values.clusterTelemetry.nvsentinelNamespace -}}
+To keep the health events of the NVSentinel in namespace {{ .Values.clusterTelemetry.nvsentinelNamespace }} in Anyscale, turn on its
+platform connector's gRPC sink (platformConnector.grpcSinkConnector) with this target:
+  {{ include "anyscale-connector.nvsentinelEvents.serviceName" . }}.{{ .Release.Namespace }}.svc:{{ .Values.clusterTelemetry.nvsentinelEvents.port }}
+and this tokenPath, the credential the receiver requires:
+  /var/run/secrets/kubernetes.io/serviceaccount/token
+
+{{ end -}}
 Anyscale delivers the remaining configuration after install; pods that depend on it wait
 until it lands. Questions: your Anyscale account team, or support@anyscale.com.

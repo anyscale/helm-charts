@@ -6,8 +6,8 @@ metadata:
   labels:
     {{- include "anyscale-connector.labels" . | nindent 4 }}
 rules:
-  # Cluster-scoped: KubeRay workloads may run in any namespace. Narrow to per-namespace
-  # Roles if your workload namespaces are fixed.
+  # Cluster-scoped by default. With connector.clusterWideAccess=false this role is bound
+  # per namespace instead.
   - apiGroups: ["ray.io"]
     resources: ["rayclusters", "rayjobs", "rayservices"]
     verbs: ["create", "get", "list", "watch", "update", "patch", "delete"]

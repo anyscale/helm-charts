@@ -1,0 +1,24 @@
+{{- if include "anyscale-connector.nvsentinelEvents.enabled" . }}
+# Where NVSentinel's platform connector sends its health events: the receiver container of the
+# Cluster Telemetry Gateway pod. Plaintext gRPC, as NVSentinel's sink has no TLS, but not open
+# to any caller: the receiver takes a call only when it carries the service account token of
+# NVSentinel's platform connector (grpcSinkConnector.tokenPath), which it has the API server
+# validate. What it accepts becomes log lines of your own cloud.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "anyscale-connector.nvsentinelEvents.serviceName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "anyscale-connector.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "anyscale-connector.clusterTelemetry.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: grpc
+      port: {{ .Values.clusterTelemetry.nvsentinelEvents.port }}
+      targetPort: nvs-events
+      protocol: TCP
+      appProtocol: grpc
+{{- end }}
